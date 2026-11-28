@@ -544,6 +544,11 @@ def main(app):
             name="administrator", permissions={"administrator"}
         )
 
+        # taklab: role-uprawnienia (projekt 2026-11-28-account-permissions)
+        from opentakserver.taklab_permissions import seed_permission_roles
+
+        seed_permission_roles(app.security.datastore)
+
         # Make sure at least one admin user exists
         admin_user = db.session.execute(
             db.session.query(Role)
