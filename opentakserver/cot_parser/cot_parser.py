@@ -78,7 +78,7 @@ from opentakserver.models.FederateToken import FederateToken
 from opentakserver.models.FederateGroups import FederateGroups
 from opentakserver.models.FederationGroups import FederationGroups
 from opentakserver.proto import atak_pb2
-from opentakserver.eud_handler.sender_stamp import CHAT_TYPE, stamp_sender
+from opentakserver.eud_handler.sender_stamp import CAMERA_COMMAND_TYPE, CHAT_TYPE, stamp_sender
 
 # Stamp with the sender's account name, added to every direct message.
 # Clients cannot forge it because every copy they send is removed first.
@@ -1322,21 +1322,28 @@ class CoTController:
         db.session.execute(update(MissionUID).where(MissionUID.uid == event_uid).values(**values))
         db.session.commit()
 
-    def get_username(self, user_id):
+    def get_sender(self, user_id) -> tuple[str, list[str]]:
+        """Nazwa konta i jego uprawnienia z jednego odczytu User; brak konta lub błąd to ("", [])."""
         if not user_id:
-            return ""
+            return "", []
 
         # Imported here because the User model needs fsqla.FsModels.set_db_info() first
         from opentakserver.models.user import User
+        from opentakserver.taklab_permissions import account_permissions
 
         # A failed lookup must not stop the direct message from being delivered
         try:
             with self.context:
                 user = self.db.session.get(User, user_id)
-                return user.username if user else ""
+                if not user:
+                    return "", []
+                return user.username, account_permissions(user)
         except BaseException as e:
             self.logger.error(f"Failed to look up the username of user {user_id}: {e}")
-            return ""
+            return "", []
+
+    def get_username(self, user_id):
+        return self.get_sender(user_id)[0]
 
     def strip_origin(self, event):
         # Only the server may say who sent a CoT
@@ -1351,13 +1358,15 @@ class CoTController:
             event.append(detail)
 
         origin = BeautifulSoup(f"<{ORIGIN_TAG}/>", "xml").find(ORIGIN_TAG)
-        origin["user"] = self.get_username(user_id)
+        username, permissions = self.get_sender(user_id)
+        origin["user"] = username
         detail.append(origin)
 
-        # Taklab: czat bezpośredni dostaje też podpis nadawcy, który czyta
-        # stacja leśna wtyczki TakLab; każda droga do cot_parser przechodzi tędy
-        if event.attrs.get("type") == CHAT_TYPE:
-            stamp_sender(event, origin["user"])
+        # Taklab: czat bezpośredni i polecenie kamery dostają też podpis nadawcy
+        # (polecenie z uprawnieniami konta liczonymi teraz), który czyta stacja
+        # leśna wtyczki TakLab; każda droga do cot_parser przechodzi tędy
+        if event.attrs.get("type") in (CHAT_TYPE, CAMERA_COMMAND_TYPE):
+            stamp_sender(event, username, permissions)
 
     def route_cot(self, event, uid: str, user_id: int):
         if not uid or uid == self.context.app.config.get("OTS_NODE_ID"):

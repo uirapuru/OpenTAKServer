@@ -73,3 +73,35 @@ def test_inbound_federation_drops_sender_stamp(converter):
     soup = BeautifulSoup(cot, "xml")
     assert soup.find_all("__taklab_sender") == []
     assert soup.find("remarks").text == "kamera wl"
+
+
+COMMAND = (
+    '<event version="2.0" uid="cmd-1" type="t-x-taklab-camera" how="h-g-i-g-o" '
+    'time="2026-11-27T20:00:00Z" start="2026-11-27T20:00:00Z" stale="2026-11-27T20:05:00Z">'
+    '<point lat="52.0" lon="21.0" hae="0" ce="9999999" le="9999999"/>'
+    '<detail><__taklab_sender username="admin" permissions="administrator"/>'
+    '<__taklab_camera_command id="c1" action="pan"/></detail></event>'
+)
+
+
+def test_outbound_federation_drops_camera_command_stamp(converter):
+    federated = converter.cot2federated_event(COMMAND, "node-1")
+    assert "__taklab_sender" not in federated.event.other
+    assert "__taklab_camera_command" in federated.event.other
+
+
+def test_inbound_federation_drops_camera_command_stamp(converter):
+    federated = FakeFederatedEvent()
+    federated.event.type = "t-x-taklab-camera"
+    federated.event.uid = "cmd-1"
+    federated.event.coordSource = "h-g-i-g-o"
+    federated.event.startTime = 1_800_000_000_000
+    federated.event.staleTime = 1_800_000_300_000
+    federated.event.other = (
+        '<detail><__taklab_sender username="admin" permissions="administrator"/>'
+        '<__taklab_camera_command id="c1" action="pan"/></detail>'
+    )
+
+    soup = BeautifulSoup(converter.federated_event2cot(federated), "xml")
+    assert soup.find_all("__taklab_sender") == []
+    assert soup.find("__taklab_camera_command") is not None

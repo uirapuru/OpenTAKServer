@@ -50,3 +50,39 @@ def test_main_seeds_permission_roles():
     import opentakserver.app as app_module
 
     assert "seed_permission_roles(" in inspect.getsource(app_module.main)
+
+
+def _account(app, username, roles, active=True):
+    from opentakserver.extensions import db
+
+    datastore = app.security.datastore
+    seed_permission_roles(datastore)
+    datastore.find_or_create_role(name="administrator", permissions={"administrator"})
+    datastore.find_or_create_role(name="user")
+    user = datastore.create_user(username=username, password="x", active=active)
+    for name in roles:
+        datastore.add_role_to_user(user, name)
+    db.session.commit()
+    return user
+
+
+def test_account_permissions_lists_permission_roles_and_administrator(app):
+    from opentakserver.taklab_permissions import account_permissions
+
+    with app.app_context():
+        user = _account(app, "perm_admin", ["administrator", "camera_control", "user"])
+        assert account_permissions(user) == ["administrator", "camera_control"]
+
+
+def test_account_permissions_of_inactive_account_is_empty(app):
+    from opentakserver.taklab_permissions import account_permissions
+
+    with app.app_context():
+        user = _account(app, "perm_inactive", ["camera_control"], active=False)
+        assert account_permissions(user) == []
+
+
+def test_account_permissions_of_none_is_empty():
+    from opentakserver.taklab_permissions import account_permissions
+
+    assert account_permissions(None) == []

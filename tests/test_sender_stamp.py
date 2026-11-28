@@ -64,3 +64,41 @@ def test_special_characters_survive_serialisation():
     stamp_sender(e, 'Żaba&"<1>')
     again = ev(str(e))
     assert again.find(SENDER_TAG)["username"] == 'Żaba&"<1>'
+
+
+COMMAND = (
+    '<event version="2.0" type="t-x-taklab-camera" uid="cmd-1" how="h-g-i-g-o">'
+    '<point lat="0" lon="0" hae="0" ce="9999999" le="9999999"/>'
+    '<detail><__taklab_sender username="admin" permissions="administrator"/>'
+    '<__taklab_camera_command id="c1" action="pan"/></detail></event>'
+)
+
+
+def test_camera_command_gets_username_and_sorted_permissions():
+    e = ev(COMMAND)
+    stamp_sender(e, "alfa", ["camera_control", "administrator"])
+    [tag] = e.find_all(SENDER_TAG)
+    assert tag["username"] == "alfa"
+    assert tag["permissions"] == "administrator,camera_control"
+
+
+def test_camera_command_with_empty_permissions_gets_empty_attribute():
+    e = ev(COMMAND)
+    stamp_sender(e, "alfa", [])
+    [tag] = e.find_all(SENDER_TAG)
+    assert tag["username"] == "alfa"
+    assert tag["permissions"] == ""
+
+
+def test_camera_command_without_permissions_argument_only_stripped():
+    e = ev(COMMAND)
+    stamp_sender(e, "alfa")
+    assert e.find_all(SENDER_TAG) == []
+    assert e.find("__taklab_camera_command") is not None
+
+
+def test_chat_never_gets_permissions_attribute():
+    e = ev(CHAT)
+    stamp_sender(e, "alfa", ["administrator"])
+    [tag] = e.find_all(SENDER_TAG)
+    assert tag.attrs == {"username": "alfa"}

@@ -45,3 +45,14 @@ def test_handle_cot_without_user_strips(handler):
     handler.handle_cot(CHAT_WITH_FORGED_STAMP)
     (event,) = handler.received
     assert event.find_all("__taklab_sender") == []
+
+
+def test_handle_cot_strips_stamp_from_camera_command(handler):
+    handler.handle_cot(
+        CHAT_WITH_FORGED_STAMP.replace("b-t-f", "t-x-taklab-camera").replace(
+            '<__taklab_sender username="admin"/>',
+            '<__taklab_sender username="admin" permissions="administrator"/>',
+        )
+    )
+    (event,) = handler.received
+    assert event.find_all("__taklab_sender") == []

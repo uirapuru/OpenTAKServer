@@ -70,3 +70,81 @@ def test_route_cot_called_directly_stamps(controller, user_id):
 
     [(_, body)] = published(controller, "dms")
     assert senders(body["cot"]) == ["kaszub"]
+
+
+COMMAND_DETAIL = (
+    FORGED.replace('"admin"/>', '"admin" permissions="administrator"/>')
+    + '<__taklab_camera_command id="c1" action="pan"/>'
+)
+COMMAND_TYPE = "t-x-taklab-camera"
+
+
+def stamps(cot):
+    return [t.attrs for t in BeautifulSoup(cot, "xml").find_all("__taklab_sender")]
+
+
+def grant(app, username, role):
+    from opentakserver.extensions import db
+    from opentakserver.taklab_permissions import seed_permission_roles
+
+    with app.app_context():
+        datastore = app.security.datastore
+        seed_permission_roles(datastore)
+        user = datastore.find_user(username=username)
+        if role:
+            datastore.add_role_to_user(user, role)
+        db.session.commit()
+
+
+def revoke(app, username, role):
+    from opentakserver.extensions import db
+
+    with app.app_context():
+        datastore = app.security.datastore
+        datastore.remove_role_from_user(datastore.find_user(username=username), role)
+        db.session.commit()
+
+
+def command(extra=""):
+    return make_event(COMMAND_DETAIL + extra, event_type=COMMAND_TYPE)
+
+
+def test_camera_command_dm_stamped_with_current_permissions(app, controller, user_id, sender_eud):
+    grant(app, "kaszub", "camera_control")
+
+    deliver(controller, command('<marti><dest uid="ANDROID-abc123"/></marti>'), user_id)
+
+    [(routing_key, body)] = published(controller, "dms")
+    assert routing_key == "ANDROID-abc123"
+    assert stamps(body["cot"]) == [{"username": "kaszub", "permissions": "camera_control"}]
+
+
+def test_revoked_permission_applies_to_next_command(app, controller, user_id, sender_eud):
+    grant(app, "kaszub", "camera_control")
+    dm = command('<marti><dest uid="ANDROID-abc123"/></marti>')
+
+    deliver(controller, dm, user_id)
+    revoke(app, "kaszub", "camera_control")
+    deliver(controller, dm, user_id)
+
+    [(_, first), (_, second)] = published(controller, "dms")
+    assert stamps(first["cot"])[0]["permissions"] == "camera_control"
+    assert stamps(second["cot"]) == [{"username": "kaszub", "permissions": ""}]
+
+
+def test_camera_command_without_account_goes_out_unsigned(controller, sender_eud):
+    deliver(controller, command('<marti><dest uid="ANDROID-abc123"/></marti>'), None)
+
+    [(_, body)] = published(controller, "dms")
+    assert stamps(body["cot"]) == []
+
+
+def test_broadcast_camera_command_has_no_stamp(app, controller, user_id, sender_eud):
+    grant(app, "kaszub", "camera_control")
+
+    deliver(controller, command(), user_id)
+
+    bodies = published(controller, "groups")
+    assert bodies
+    for _, body in bodies:
+        assert stamps(body["cot"]) == []

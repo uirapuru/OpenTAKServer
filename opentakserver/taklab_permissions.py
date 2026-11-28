@@ -36,3 +36,14 @@ def seed_permission_roles(datastore):
         datastore.add_permissions_to_role(role, {name})
         db.session.add(role)
     db.session.commit()
+
+
+def account_permissions(user) -> list[str]:
+    """Uprawnienia konta: role z PERMISSION_ROLES oraz administrator, posortowane.
+
+    Brak konta albo konto nieaktywne nie ma żadnych uprawnień.
+    """
+    if user is None or not user.active:
+        return []
+    names = {role.name for role in user.roles}
+    return sorted((names & PERMISSION_ROLES.keys()) | (names & {"administrator"}))

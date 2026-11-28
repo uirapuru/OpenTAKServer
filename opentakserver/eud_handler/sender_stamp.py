@@ -1,12 +1,16 @@
-"""Taklab: serwer podpisuje nadawcę wiadomości czatu.
+"""Taklab: serwer podpisuje nadawcę wiadomości czatu i polecenia kamery.
 
 Nadawcę czatu wpisuje klient, więc każde konto mogłoby podać się za inne.
 Przed rozesłaniem komunikatu serwer usuwa element SENDER_TAG przysłany przez
 klienta (w każdym typie komunikatu) i do czatu (b-t-f) dopisuje konto, które
-rozpoznał przy połączeniu. Odbiorca, np. stacja leśna wtyczki TakLab, wierzy
+rozpoznał przy połączeniu. Polecenie kamery (t-x-taklab-camera) dostaje do tego
+uprawnienia konta (atrybut permissions, nazwy po przecinku, posortowane),
+liczone przy każdym komunikacie. Wywołanie bez permissions (EudHandler,
+federacja) tylko czyści. Odbiorca, np. stacja leśna wtyczki TakLab, wierzy
 tylko temu elementowi.
 """
 
+from collections.abc import Iterable
 from xml.etree.ElementTree import Element
 
 from bs4 import BeautifulSoup
@@ -14,13 +18,21 @@ from bs4.element import Tag
 
 SENDER_TAG = "__taklab_sender"
 CHAT_TYPE = "b-t-f"
+CAMERA_COMMAND_TYPE = "t-x-taklab-camera"
 
 
-def stamp_sender(event: Tag, username: str | None) -> None:
+def stamp_sender(event: Tag, username: str | None, permissions: Iterable[str] | None = None) -> None:
     for tag in event.find_all(SENDER_TAG):
         tag.decompose()
 
-    if event.get("type") != CHAT_TYPE or not username:
+    if not username:
+        return
+
+    event_type = event.get("type")
+    attrs = {"username": username}
+    if event_type == CAMERA_COMMAND_TYPE and permissions is not None:
+        attrs["permissions"] = ",".join(sorted(permissions))
+    elif event_type != CHAT_TYPE:
         return
 
     factory = BeautifulSoup("", "xml")
@@ -28,7 +40,7 @@ def stamp_sender(event: Tag, username: str | None) -> None:
     if detail is None:
         detail = factory.new_tag("detail")
         event.append(detail)
-    detail.append(factory.new_tag(SENDER_TAG, attrs={"username": username}))
+    detail.append(factory.new_tag(SENDER_TAG, attrs=attrs))
 
 
 def strip_sender_elements(root: Element) -> None:
