@@ -59,6 +59,32 @@ def test_unknown_account_400(auth, seeded):
     assert r.status_code == 400 and r.json == {"success": False, "error": "Konto nikt nie istnieje"}
 
 
+def test_account_found_case_insensitively(app, auth, seeded):
+    make_user(app, "Jan", ["user", "recordings"])
+    body = auth.get("/api/taklab/permissions/users/jan").json
+    assert body["success"] is True and body["username"] == "Jan"
+    r = auth.post("/api/taklab/permissions/users/JAN/roles/camera_control")
+    assert r.status_code == 200 and r.json["permissions"] == ["camera_control", "recordings"]
+    r = auth.delete("/api/taklab/permissions/users/jAn/roles/recordings")
+    assert r.status_code == 200 and r.json["permissions"] == ["camera_control"]
+
+
+def test_exact_match_wins_and_ambiguous_case_is_unknown(app, auth, seeded):
+    make_user(app, "Jan", ["user", "recordings"])
+    make_user(app, "JAN", ["user"])
+    assert auth.get("/api/taklab/permissions/users/Jan").json["permissions"] == ["recordings"]
+    assert auth.get("/api/taklab/permissions/users/JAN").json["permissions"] == []
+    r = auth.get("/api/taklab/permissions/users/jan")
+    assert r.status_code == 400 and r.json["error"] == "Konto jan nie istnieje"
+
+
+def test_role_admin_cannot_revoke_own_role_admin_case_insensitive(app, client, seeded):
+    make_user(app, "Ola", ["user", "role_admin"])
+    h = login(client, "ola", "Haslo123!")
+    r = client.delete("/api/taklab/permissions/users/ola/roles/role_admin", headers=h)
+    assert r.status_code == 400
+
+
 def test_grant_keeps_existing_roles(app, auth, seeded):
     make_user(app, "jan", ["user", "administrator", "recordings"])
     r = auth.post("/api/taklab/permissions/users/jan/roles/camera_control")

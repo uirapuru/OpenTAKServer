@@ -12,6 +12,7 @@ from flask import current_app as app
 from flask import jsonify
 from flask_babel import gettext
 from flask_security import current_user, roles_accepted
+from sqlalchemy import func
 
 from opentakserver.extensions import db
 from opentakserver.models.role import Role
@@ -37,7 +38,17 @@ def _permissions_of(user):
 
 
 def _find_user(username):
-    return User.query.filter_by(username=username).first()
+    """Exact match first, then a unique case-insensitive one.
+
+    Flask-Security logs users in case-insensitively, so CloudTAK may hold the
+    name as typed (jan) for the OTS account Jan. Two accounts differing only by
+    case are ambiguous: treat as not found.
+    """
+    user = User.query.filter_by(username=username).first()
+    if user is not None:
+        return user
+    matches = User.query.filter(func.lower(User.username) == username.lower()).limit(2).all()
+    return matches[0] if len(matches) == 1 else None
 
 
 @taklab_permissions_api.route("/api/taklab/permissions/roles", methods=["GET"])
