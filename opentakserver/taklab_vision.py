@@ -90,15 +90,24 @@ def signature_valid(
 
 
 def call(
-    cfg: VisionSettings, method: str, path: str, *, json_body: "dict | None" = None, timeout=(5, 20)
+    cfg: VisionSettings,
+    method: str,
+    path: str,
+    *,
+    json_body: "dict | None" = None,
+    data: "bytes | None" = None,
+    headers: "dict | None" = None,
+    timeout=(5, 20),
 ) -> requests.Response:
-    headers = {"Authorization": f"Bearer {cfg.token}", "X-Taklab-Vision-Client": cfg.client}
+    """One service call. `data` is a raw body (a photo); `headers` are added, but never replace the credentials."""
+    headers = {**(headers or {}), "Authorization": f"Bearer {cfg.token}", "X-Taklab-Vision-Client": cfg.client}
     try:
         return _session.request(
             method,
             cfg.url.rstrip("/") + path,
             headers=headers,
             json=json_body,
+            data=data,
             timeout=timeout,
             allow_redirects=False,
         )

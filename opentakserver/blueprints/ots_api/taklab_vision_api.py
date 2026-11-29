@@ -20,7 +20,7 @@ The token, the signature and signed URLs are never logged.
 
 import time
 from datetime import timezone
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from flask import Blueprint, Response, request, send_file
 
@@ -44,6 +44,11 @@ MAX_SOURCES = 100
 MAX_OVERLAY_DELAY_S = 10.0
 SERVICE_PREFIX = "/v1/env/analyses/"
 OTS_PREFIX = "/api/taklab/vision/analyses/"
+SERVICE_ROOT = "/v1/env/"
+OTS_ROOT = "/api/taklab/vision/"
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+MSG_TOO_LARGE = "Zdjęcie jest za duże (najwyżej 5 MB)."
+MSG_BAD_AFTER = "Parametr after musi być liczbą."
 
 
 def _setup():
@@ -58,10 +63,10 @@ def _setup():
     return cfg, viewer, None
 
 
-def _service(cfg, method, path, body=None):
+def _service(cfg, method, path, body=None, data=None, headers=None):
     """(response, None) or (None, error reply)."""
     try:
-        return vision.call(cfg, method, path, json_body=body), None
+        return vision.call(cfg, method, path, json_body=body, data=data, headers=headers), None
     except vision.VisionUnavailable:
         return None, _error(MSG_DOWN, 503)
 
@@ -91,6 +96,29 @@ def _ready_video(rec_id):
     if path is None or not path.is_file():
         return None, None
     return rec, path
+
+
+def _own_urls(data):
+    """Adresy zdjęć z odpowiedzi usługi (/v1/env/...) zamienia na adresy tras OTS."""
+    items = data.get("items") if isinstance(data, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        for key, url in list(item.items()):
+            if key.endswith("_url") and isinstance(url, str) and url.startswith(SERVICE_ROOT):
+                item[key] = OTS_ROOT + url[len(SERVICE_ROOT):]
+    return data
+
+
+def _pass_listing(response):
+    """Odpowiedź JSON z listą elementów, których adresy zdjęć wskazują na OTS."""
+    if response.status_code >= 400:
+        return _pass_json(response)
+    try:
+        data = _own_urls(response.json())
+    except ValueError:
+        return _error(MSG_DOWN, 503)
+    return _reply(data, response.status_code)
 
 
 @taklab_vision_api.route("/api/taklab/vision/status", methods=["GET"])
@@ -195,6 +223,9 @@ def start_analysis():
         }
     else:
         return _error(MSG_BAD_BODY, 400)
+    for key in ("template", "params"):
+        if key in body:
+            payload[key] = body[key]
     response, failure = _service(cfg, "POST", "/v1/env/analyses", payload)
     if failure:
         return failure
@@ -303,6 +334,165 @@ def sighting_image(sighting_id, image):
         return refusal
     response, failure = _service(cfg, "GET", f"/v1/env/sightings/{sighting_id}/{image}.jpg")
     return failure or _jpeg_from(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/templates", methods=["GET"])
+def templates():
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", "/v1/env/templates")
+    return failure or _pass_json(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/analyses/<int:analysis_id>/objects", methods=["GET"])
+def analysis_objects(analysis_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", f"/v1/env/analyses/{analysis_id}/objects")
+    return failure or _pass_listing(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/analyses/<int:analysis_id>/counts", methods=["GET"])
+def analysis_counts(analysis_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", f"/v1/env/analyses/{analysis_id}/counts")
+    return failure or _pass_json(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/analyses/<int:analysis_id>/motions", methods=["GET"])
+def analysis_motions(analysis_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", f"/v1/env/analyses/{analysis_id}/motions")
+    return failure or _pass_listing(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/objects/<int:object_id>/<any(crop, frame):image>.jpg", methods=["GET"])
+def object_image(object_id, image):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", f"/v1/env/objects/{object_id}/{image}.jpg")
+    return failure or _jpeg_from(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/motions/<int:motion_id>/frame.jpg", methods=["GET"])
+def motion_frame(motion_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", f"/v1/env/motions/{motion_id}/frame.jpg")
+    return failure or _jpeg_from(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/watchlist", methods=["GET"])
+def watchlist_list():
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", "/v1/env/watchlist")
+    return failure or _pass_listing(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/watchlist", methods=["POST"])
+def watchlist_add():
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    body = request.get_json(silent=True)
+    payload = dict(body) if isinstance(body, dict) else {}
+    payload["created_by"] = viewer.username  # zawsze konto z OTS, nigdy z klienta
+    response, failure = _service(cfg, "POST", "/v1/env/watchlist", payload)
+    return failure or _pass_entry(response)
+
+
+def _pass_entry(response):
+    """Jeden wpis listy szukanych (adres miniatury wskazuje na OTS)."""
+    if response.status_code >= 400:
+        return _pass_json(response)
+    try:
+        data = response.json()
+    except ValueError:
+        return _error(MSG_DOWN, 503)
+    _own_urls({"items": [data]})
+    return _reply(data, response.status_code)
+
+
+@taklab_vision_api.route("/api/taklab/vision/watchlist/photo", methods=["POST"])
+def watchlist_photo():
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    if request.content_length is not None and request.content_length > MAX_PHOTO_BYTES:
+        return _error(MSG_TOO_LARGE, 413)
+    raw = request.stream.read(MAX_PHOTO_BYTES + 1)  # nagłówek może kłamać albo go brakować
+    if len(raw) > MAX_PHOTO_BYTES:
+        return _error(MSG_TOO_LARGE, 413)
+    headers = {
+        "Content-Type": request.headers.get("Content-Type", ""),
+        "X-Label": request.headers.get("X-Label", ""),
+        "X-Created-By": quote(viewer.username, safe=""),
+    }
+    response, failure = _service(cfg, "POST", "/v1/env/watchlist/photo", data=raw, headers=headers)
+    return failure or _pass_entry(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/watchlist/<int:entry_id>", methods=["PATCH"])
+def watchlist_patch(entry_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    body = request.get_json(silent=True)
+    response, failure = _service(
+        cfg, "PATCH", f"/v1/env/watchlist/{entry_id}", body if isinstance(body, dict) else {}
+    )
+    return failure or _pass_entry(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/watchlist/<int:entry_id>", methods=["DELETE"])
+def watchlist_delete(entry_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "DELETE", f"/v1/env/watchlist/{entry_id}")
+    if failure:
+        return failure
+    if response.status_code == 204:
+        logger.info(f"taklab vision: {viewer.username} removed watchlist entry {entry_id}")
+        empty = Response(status=204)
+        empty.headers["Cache-Control"] = "no-store"
+        return empty
+    return _pass_json(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/watchlist/<int:entry_id>/thumb.jpg", methods=["GET"])
+def watchlist_thumb(entry_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", f"/v1/env/watchlist/{entry_id}/thumb.jpg")
+    return failure or _jpeg_from(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/alerts", methods=["GET"])
+def alerts():
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    after = request.args.get("after")
+    path = "/v1/env/alerts"
+    if after is not None:
+        try:
+            path += f"?after={int(after)}"
+        except ValueError:
+            return _error(MSG_BAD_AFTER, 400)
+    response, failure = _service(cfg, "GET", path)
+    return failure or _pass_json(response)
 
 
 @taklab_vision_api.route("/api/taklab/vision/recordings/<rec_id>/file", methods=["GET"])
