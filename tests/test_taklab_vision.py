@@ -85,3 +85,18 @@ def test_call_sends_env_headers_and_maps_errors(monkeypatch):
     monkeypatch.setattr(tv, "_session", Boom())
     with pytest.raises(VisionUnavailable):
         call(CFG, "GET", "/x")
+
+
+def test_call_sends_raw_body_and_extra_headers(monkeypatch):
+    seen = {}
+
+    class Fake:
+        def request(self, method, url, **kw):
+            seen.update(method=method, url=url, **kw)
+            return "resp"
+
+    monkeypatch.setattr(tv, "_session", Fake())
+    call(CFG, "POST", "/v1/env/watchlist/photo", data=b"raw", headers={"X-Label": "a", "Authorization": "evil"})
+    assert seen["data"] == b"raw" and seen["json"] is None
+    assert seen["headers"]["X-Label"] == "a"
+    assert seen["headers"]["Authorization"] == "Bearer tok"
