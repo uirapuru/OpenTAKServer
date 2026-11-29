@@ -488,7 +488,7 @@ class EudHandler(socketserver.BaseRequestHandler):
         if self.pong(event):
             return
 
-        if event and not self.uid:
+        if event and not self.uid and self.identifies_device(event):
             self.parse_device_info(event)
             # Close the DB connection once the EUD is authenticated and identified
             with self.app.app_context():
@@ -602,6 +602,13 @@ class EudHandler(socketserver.BaseRequestHandler):
             routing_key="cot_parser",
             properties=pika.BasicProperties(expiration=self.app.config.get("OTS_RABBITMQ_TTL")),
         )
+
+    @staticmethod
+    def identifies_device(event):
+        # Tożsamość połączenia ustala tylko położenie urządzenia (typ a-*). Inne
+        # znaczniki z <contact> wysyłane tym samym połączeniem (np. kamera stacji
+        # wtyczki TakLab, <uid>-taklab-video) przejęłyby kolejkę urządzenia.
+        return str(event.attrs.get("type", "")).startswith("a-")
 
     def parse_device_info(self, event):
         link = event.find("link")
