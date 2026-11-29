@@ -119,7 +119,7 @@ def test_routes_need_admin(client, vision_env, as_viewer):
 
 def test_status_reports_enabled_and_disabled(client, vision_env, as_viewer, monkeypatch):
     as_viewer["name"] = "admin"
-    assert client.get("/api/taklab/vision/status").json == {"enabled": True}
+    assert client.get("/api/taklab/vision/status").json["enabled"] is True
     monkeypatch.setenv("OTS_TAKLAB_VISION_TOKEN", "")
     res = client.get("/api/taklab/vision/status")
     assert res.status_code == 200 and res.json == {"enabled": False}

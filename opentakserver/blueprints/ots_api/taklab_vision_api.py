@@ -50,6 +50,10 @@ MAX_PHOTO_BYTES = 5 * 1024 * 1024
 MSG_TOO_LARGE = "Zdjęcie jest za duże (najwyżej 5 MB)."
 MSG_BAD_AFTER = "Parametr after musi być liczbą."
 MSG_BAD_ANALYSIS = "Parametr analysis musi być liczbą."
+MSG_BAD_LAB_SOURCE = "Wybierz transmisję albo nagranie."
+MSG_BAD_NUMBER = "Parametry muszą być liczbami."
+LAB_STATUS_TTL_S = 60.0
+_LAB_STATUS: dict = {}  # "value" -> (monotonic, bool): czy usługa ma laboratorium dla tego środowiska
 
 
 def _setup():
@@ -144,7 +148,22 @@ def vision_status():
         return _error(MSG_AUTH, 401)
     if not rec_core.is_admin(viewer):
         return _error(MSG_ADMIN, 403)
-    return _reply({"enabled": True})
+    return _reply({"enabled": True, "lab": _lab_enabled(cfg)})
+
+
+def _lab_enabled(cfg):
+    """Czy usługa wystawia laboratorium wizji temu środowisku; wynik trzymany LAB_STATUS_TTL_S sekund."""
+    now = time.monotonic()
+    cached = _LAB_STATUS.get("value")
+    if cached is not None and now - cached[0] < LAB_STATUS_TTL_S:
+        return cached[1]
+    try:
+        response = vision.call(cfg, "GET", "/v1/env/lab/templates")
+        value = response.status_code == 200
+    except vision.VisionUnavailable:
+        value = False
+    _LAB_STATUS["value"] = (now, value)
+    return value
 
 
 @taklab_vision_api.route("/api/taklab/vision/sources", methods=["GET"])
@@ -527,3 +546,156 @@ def signed_recording_file(rec_id):
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Accel-Buffering"] = "no"
     return response
+
+
+# -- laboratorium wizji (spec 2026-11-29-vision-lab) -------------------------------------------
+# Trasy 1:1 do /v1/env/lab/* usługi, tylko dla administratora. OTS sam wpisuje autora
+# (created_by) i dla nagrania buduje źródło z podpisanym adresem pliku, jak przy analizie.
+
+def _lab_forward(method, path, body=None):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, method, path, body)
+    return failure or _pass_json(response)
+
+
+def _int_args(*names):
+    """Liczby całkowite z zapytania (pomija brakujące); None, gdy któraś nie jest liczbą."""
+    out = {}
+    for name in names:
+        value = request.args.get(name)
+        if value is None:
+            continue
+        try:
+            out[name] = int(value)
+        except ValueError:
+            return None
+    return out
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/templates", methods=["GET"])
+def lab_templates():
+    return _lab_forward("GET", "/v1/env/lab/templates")
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/templates", methods=["POST"])
+def lab_template_add():
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    payload = {"name": body.get("name"), "description": body.get("description") or "",
+               "definition": body.get("definition"), "params_schema": body.get("params_schema") or {},
+               "created_by": viewer.username}
+    response, failure = _service(cfg, "POST", "/v1/env/lab/templates", payload)
+    if failure:
+        return failure
+    if response.status_code < 400:
+        logger.info(f"taklab vision lab: {viewer.username} added a template")
+    return _pass_lab(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/templates/<int:template_id>", methods=["PATCH"])
+def lab_template_update(template_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    body = request.get_json(silent=True)
+    body = {k: v for k, v in (body if isinstance(body, dict) else {}).items()
+            if k in ("name", "description", "definition", "params_schema")}
+    response, failure = _service(cfg, "PATCH", f"/v1/env/lab/templates/{template_id}", body)
+    return failure or _pass_lab(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/templates/<int:template_id>", methods=["DELETE"])
+def lab_template_delete(template_id):
+    return _lab_forward("DELETE", f"/v1/env/lab/templates/{template_id}")
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/runs", methods=["GET"])
+def lab_runs():
+    return _lab_forward("GET", "/v1/env/lab/runs")
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/runs", methods=["POST"])
+def lab_run_start():
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    source = body.get("source")
+    kind = source.get("kind") if isinstance(source, dict) else None
+    if kind == "live":
+        path = source.get("path")
+        if not isinstance(path, str) or not path.strip():
+            return _error(MSG_BAD_LAB_SOURCE, 400)
+        service_source = {"kind": "live", "path": path}
+    elif kind == "recording":
+        rec_id = source.get("recording_id")
+        rec, _path = _ready_video(rec_id if isinstance(rec_id, str) else None)
+        if rec is None:
+            return _error(MSG_NO_RECORDING, 404)
+        if not cfg.host:
+            return _error(MSG_NO_HOST, 409)
+        service_source = {"kind": "recording", "recording_id": rec.id,
+                          "label": rec.name or rec_core.default_name(rec, rec_core.settings()),
+                          "duration_s": rec.duration_s(), "url": vision.signed_file_url(cfg, rec.id, time.time())}
+    else:
+        return _error(MSG_BAD_LAB_SOURCE, 400)
+    payload = {"source": service_source, "a": body.get("a"), "b": body.get("b"), "created_by": viewer.username}
+    if "duration_s" in body:
+        payload["duration_s"] = body["duration_s"]
+    response, failure = _service(cfg, "POST", "/v1/env/lab/runs", payload)
+    if failure:
+        return failure
+    if response.status_code < 400:
+        logger.info(f"taklab vision lab: {viewer.username} started a run")
+    return _pass_lab(response)
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/runs/<int:run_id>", methods=["GET"])
+def lab_run(run_id):
+    return _lab_forward("GET", f"/v1/env/lab/runs/{run_id}")
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/runs/<int:run_id>/stop", methods=["POST"])
+def lab_run_stop(run_id):
+    return _lab_forward("POST", f"/v1/env/lab/runs/{run_id}/stop")
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/runs/<int:run_id>/frames", methods=["GET"])
+def lab_run_frames(run_id):
+    args = _int_args("from_ms", "to_ms")
+    if args is None:
+        return _error(MSG_BAD_NUMBER, 400)
+    query = "&".join(f"{k}={v}" for k, v in args.items())
+    return _lab_forward("GET", f"/v1/env/lab/runs/{run_id}/frames" + (f"?{query}" if query else ""))
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/runs/<int:run_id>/live", methods=["GET"])
+def lab_run_live(run_id):
+    return _lab_forward("GET", f"/v1/env/lab/runs/{run_id}/live")
+
+
+@taklab_vision_api.route("/api/taklab/vision/lab/compare", methods=["GET"])
+def lab_compare():
+    args = _int_args("a", "b")
+    if args is None or set(args) != {"a", "b"}:
+        return _error(MSG_BAD_NUMBER, 400)
+    return _lab_forward("GET", f"/v1/env/lab/compare?a={args['a']}&b={args['b']}")
+
+
+def _pass_lab(response):
+    """Jak _pass_json, ale przy 400 przenosi listę błędów walidacji szablonu (`errors`)."""
+    if response.status_code == 400:
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("errors"), list):
+            return _reply({"error": data.get("error") or MSG_DOWN,
+                           "errors": [e for e in data["errors"] if isinstance(e, str)]}, 400)
+    return _pass_json(response)
