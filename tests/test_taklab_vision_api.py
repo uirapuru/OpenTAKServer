@@ -206,6 +206,18 @@ def test_faces_thumb_urls_point_at_ots(client, vision_env, as_viewer):
     assert res.json["items"][0]["thumb_url"] == "/api/taklab/vision/analyses/5/persons/2/thumb.jpg"
 
 
+def test_plates_thumb_urls_point_at_ots_and_need_admin(client, vision_env, as_viewer):
+    fake, _ = vision_env
+    fake.routes[("GET", "/v1/env/analyses/5/plates")] = FakeResponse(
+        200, {"items": [{"id": 2, "plate": "WX1234A", "thumb_url": "/v1/env/sightings/7/face.jpg"}]}
+    )
+    assert client.get("/api/taklab/vision/analyses/5/plates").status_code == 401
+    as_viewer["name"] = "admin"
+    res = client.get("/api/taklab/vision/analyses/5/plates")
+    assert res.status_code == 200
+    assert res.json["items"][0]["thumb_url"] == "/api/taklab/vision/sightings/7/face.jpg"
+
+
 def test_thumb_proxied_without_caching(client, vision_env, as_viewer):
     fake, _ = vision_env
     as_viewer["name"] = "admin"
@@ -376,6 +388,16 @@ def test_alerts_forwards_after(client, rec_env, as_viewer):
     client.get("/api/taklab/vision/alerts")
     assert urlparse(rec_env.calls[-1][1]).query == ""
     assert client.get("/api/taklab/vision/alerts?after=abc").status_code == 400
+
+
+def test_alerts_forwards_analysis(client, rec_env, as_viewer):
+    as_viewer["name"] = "admin"
+    rec_env.routes[("GET", "/v1/env/alerts")] = FakeResponse(200, {"alerts": [], "last_id": 9})
+    client.get("/api/taklab/vision/alerts?after=9&analysis=4")
+    assert urlparse(rec_env.calls[-1][1]).query == "after=9&analysis=4"
+    client.get("/api/taklab/vision/alerts?analysis=4")
+    assert urlparse(rec_env.calls[-1][1]).query == "analysis=4"
+    assert client.get("/api/taklab/vision/alerts?analysis=abc").status_code == 400
 
 
 @pytest.mark.parametrize("ots_url,service_path", JPEG_ROUTES)

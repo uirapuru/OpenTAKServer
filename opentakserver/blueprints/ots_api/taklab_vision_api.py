@@ -49,6 +49,7 @@ OTS_ROOT = "/api/taklab/vision/"
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
 MSG_TOO_LARGE = "Zdjęcie jest za duże (najwyżej 5 MB)."
 MSG_BAD_AFTER = "Parametr after musi być liczbą."
+MSG_BAD_ANALYSIS = "Parametr analysis musi być liczbą."
 
 
 def _setup():
@@ -293,6 +294,15 @@ def analysis_faces(analysis_id):
     return _reply(data)
 
 
+@taklab_vision_api.route("/api/taklab/vision/analyses/<int:analysis_id>/plates", methods=["GET"])
+def analysis_plates(analysis_id):
+    cfg, viewer, refusal = _setup()
+    if refusal:
+        return refusal
+    response, failure = _service(cfg, "GET", f"/v1/env/analyses/{analysis_id}/plates")
+    return failure or _pass_listing(response)
+
+
 @taklab_vision_api.route(
     "/api/taklab/vision/analyses/<int:analysis_id>/persons/<int:person_id>/thumb.jpg", methods=["GET"]
 )
@@ -485,13 +495,15 @@ def alerts():
     cfg, viewer, refusal = _setup()
     if refusal:
         return refusal
-    after = request.args.get("after")
-    path = "/v1/env/alerts"
-    if after is not None:
-        try:
-            path += f"?after={int(after)}"
-        except ValueError:
-            return _error(MSG_BAD_AFTER, 400)
+    query = []
+    for name, message in (("after", MSG_BAD_AFTER), ("analysis", MSG_BAD_ANALYSIS)):
+        value = request.args.get(name)
+        if value is not None:
+            try:
+                query.append(f"{name}={int(value)}")
+            except ValueError:
+                return _error(message, 400)
+    path = "/v1/env/alerts" + ("?" + "&".join(query) if query else "")
     response, failure = _service(cfg, "GET", path)
     return failure or _pass_json(response)
 
