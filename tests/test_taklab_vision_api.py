@@ -495,3 +495,29 @@ def test_start_recording_forwards_template_and_params(app, client, rec_env, as_v
                 json={"source": "recording", "recording_id": rec_id, "template": "count", "params": {"a": 1}})
     body = rec_env.calls[-1][2]
     assert body["template"] == "count" and body["params"] == {"a": 1} and body["created_by"] == "admin"
+
+
+def test_watchlist_photo_streamed_too_large_413(client, rec_env, as_viewer):
+    import io
+
+    as_viewer["name"] = "admin"
+    big = b"\xff\xd8\xff" + b"0" * (6 * 1024 * 1024)
+    res = client.post("/api/taklab/vision/watchlist/photo", input_stream=io.BytesIO(big),
+                      environ_overrides={"CONTENT_LENGTH": "", "wsgi.input_terminated": True}, headers={"Content-Type": "image/jpeg"})
+    assert res.status_code == 413 and res.json["error"]
+    assert rec_env.calls == []
+
+
+def test_watchlist_photo_without_content_type_omits_header(client, rec_env, as_viewer):
+    as_viewer["name"] = "admin"
+    rec_env.routes[("POST", "/v1/env/watchlist/photo")] = FakeResponse(415, {"error": "Tylko JPEG lub PNG."})
+    client.post("/api/taklab/vision/watchlist/photo", data=b"abc", headers={"Content-Type": ""})
+    assert "Content-Type" not in rec_env.last["headers"]
+
+
+def test_motions_frame_urls_point_at_ots(client, rec_env, as_viewer):
+    as_viewer["name"] = "admin"
+    rec_env.routes[("GET", "/v1/env/analyses/4/motions")] = FakeResponse(
+        200, {"items": [{"id": 5, "frame_url": "/v1/env/motions/5/frame.jpg"}]})
+    item = client.get("/api/taklab/vision/analyses/4/motions").json["items"][0]
+    assert item["frame_url"] == "/api/taklab/vision/motions/5/frame.jpg"

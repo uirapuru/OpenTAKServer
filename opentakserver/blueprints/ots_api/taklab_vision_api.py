@@ -121,6 +121,18 @@ def _pass_listing(response):
     return _reply(data, response.status_code)
 
 
+def _pass_entry(response):
+    """Jeden wpis listy szukanych (adres miniatury wskazuje na OTS)."""
+    if response.status_code >= 400:
+        return _pass_json(response)
+    try:
+        data = response.json()
+    except ValueError:
+        return _error(MSG_DOWN, 503)
+    _own_urls({"items": [data]})
+    return _reply(data, response.status_code)
+
+
 @taklab_vision_api.route("/api/taklab/vision/status", methods=["GET"])
 def vision_status():
     cfg = vision.settings()
@@ -411,18 +423,6 @@ def watchlist_add():
     return failure or _pass_entry(response)
 
 
-def _pass_entry(response):
-    """Jeden wpis listy szukanych (adres miniatury wskazuje na OTS)."""
-    if response.status_code >= 400:
-        return _pass_json(response)
-    try:
-        data = response.json()
-    except ValueError:
-        return _error(MSG_DOWN, 503)
-    _own_urls({"items": [data]})
-    return _reply(data, response.status_code)
-
-
 @taklab_vision_api.route("/api/taklab/vision/watchlist/photo", methods=["POST"])
 def watchlist_photo():
     cfg, viewer, refusal = _setup()
@@ -434,10 +434,11 @@ def watchlist_photo():
     if len(raw) > MAX_PHOTO_BYTES:
         return _error(MSG_TOO_LARGE, 413)
     headers = {
-        "Content-Type": request.headers.get("Content-Type", ""),
         "X-Label": request.headers.get("X-Label", ""),
         "X-Created-By": quote(viewer.username, safe=""),
     }
+    if request.headers.get("Content-Type"):
+        headers["Content-Type"] = request.headers["Content-Type"]
     response, failure = _service(cfg, "POST", "/v1/env/watchlist/photo", data=raw, headers=headers)
     return failure or _pass_entry(response)
 
