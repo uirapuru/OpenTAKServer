@@ -7,6 +7,7 @@ dopiero w route_cot. Zapisane i odtwarzane z misji zdarzenia nie mają więc
 podpisu i nie da się ich użyć ponownie jako podpisanego polecenia.
 """
 
+import pytest
 from bs4 import BeautifulSoup
 
 from tests.test_cot_parser_origin import (  # noqa: F401 (fikstury)
@@ -148,3 +149,29 @@ def test_broadcast_camera_command_has_no_stamp(app, controller, user_id, sender_
     assert bodies
     for _, body in bodies:
         assert stamps(body["cot"]) == []
+
+
+@pytest.fixture
+def federation_user_id(app):
+    from flask_security import hash_password
+
+    from opentakserver.extensions import db
+
+    with app.app_context():
+        user = app.security.datastore.create_user(
+            username="fed_FED_PARTNER", password=hash_password("secret")
+        )
+        db.session.commit()
+        return user.id
+
+
+def test_camera_command_from_federation_account_unsigned(app, controller, federation_user_id, sender_eud):
+    # Konto techniczne federacji (sidecar) nie podpisuje polecenia kamery,
+    # nawet gdy ktoś nada mu camera_control: polecenie z federacji nie ma podpisu
+    grant(app, "fed_FED_PARTNER", "camera_control")
+
+    deliver(controller, command('<marti><dest uid="ANDROID-abc123"/></marti>'), federation_user_id)
+
+    [(routing_key, body)] = published(controller, "dms")
+    assert routing_key == "ANDROID-abc123"
+    assert stamps(body["cot"]) == []

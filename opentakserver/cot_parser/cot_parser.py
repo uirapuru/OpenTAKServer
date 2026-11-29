@@ -1365,7 +1365,12 @@ class CoTController:
         # Taklab: czat bezpośredni i polecenie kamery dostają też podpis nadawcy
         # (polecenie z uprawnieniami konta liczonymi teraz), który czyta stacja
         # leśna wtyczki TakLab; każda droga do cot_parser przechodzi tędy
-        if event.attrs.get("type") in (CHAT_TYPE, CAMERA_COMMAND_TYPE):
+        event_type = event.attrs.get("type")
+        if event_type == CAMERA_COMMAND_TYPE and username.startswith(FEDERATION_USERNAME_PREFIX):
+            # Polecenie z federacji (sidecar pisze jako fed_*) nie ma podpisu,
+            # więc wtyczka go nie wykona; tylko czyścimy podpis klienta
+            stamp_sender(event, None)
+        elif event_type in (CHAT_TYPE, CAMERA_COMMAND_TYPE):
             stamp_sender(event, username, permissions)
 
     def route_cot(self, event, uid: str, user_id: int):
