@@ -131,7 +131,7 @@ def test_status_reports_lab(client, vision_env, as_viewer):
     fake, _ = vision_env
     as_viewer["name"] = "admin"
     fake.routes[("GET", "/v1/env/lab/templates")] = FakeResponse(200, {"templates": []})
-    assert client.get("/api/taklab/vision/status").json == {"enabled": True, "lab": True}
+    assert client.get("/api/taklab/vision/status").json == {"enabled": True, "lab": True, "ocr": False}
     n = len(fake.calls)
     client.get("/api/taklab/vision/status")
     assert len(fake.calls) == n  # wynik z bufora 60 s
@@ -139,11 +139,11 @@ def test_status_reports_lab(client, vision_env, as_viewer):
 
 def test_status_lab_false_when_service_hides_it(client, vision_env, as_viewer):
     as_viewer["name"] = "admin"
-    assert client.get("/api/taklab/vision/status").json == {"enabled": True, "lab": False}
+    assert client.get("/api/taklab/vision/status").json == {"enabled": True, "lab": False, "ocr": False}
 
 
 def test_status_lab_false_when_service_down(client, vision_env, as_viewer):
     fake, _ = vision_env
     as_viewer["name"] = "admin"
     fake.down = True
-    assert client.get("/api/taklab/vision/status").json == {"enabled": True, "lab": False}
+    assert client.get("/api/taklab/vision/status").json == {"enabled": True, "lab": False, "ocr": False}

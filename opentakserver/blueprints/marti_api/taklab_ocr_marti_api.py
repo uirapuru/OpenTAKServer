@@ -172,3 +172,57 @@ def ocr_job(job_id):
     if job is None:
         return _error(MSG_NOT_FOUND, 404)
     return _forward(request.method, "/v1/jobs/" + job, settings, headers=_headers(settings, username))
+
+
+# -- dla innych modułów OTS (zrzuty laboratorium wizji, spec 2026-12-01) -----------------------
+class OcrUnavailable(Exception):
+    """Kolejka OCR nie odpowiedziała albo odpowiedziała czymś, czego nie rozumiemy."""
+
+
+class OcrJobGone(Exception):
+    """Kolejka nie zna już zadania (wygasło albo należy do innego konta)."""
+
+
+def submit_image(settings: dict, username: str, data: bytes, content_type: str, archive: bool = True) -> str:
+    """Zleca odczyt tekstu; zwraca numer zadania. `archive=False`: skan nie trafia do rejestru nagrań."""
+    headers = _headers(settings, username)
+    headers["Content-Type"] = content_type
+    if not archive:
+        headers["X-Taklab-Ocr-Archive"] = "no"
+    try:
+        upstream = requests.request("POST", settings["url"] + "/v1/jobs", timeout=FORWARD_TIMEOUT, data=data,
+                                    headers=headers)
+    except requests.RequestException as e:
+        raise OcrUnavailable(type(e).__name__) from None
+    if upstream.status_code != 202:
+        raise OcrUnavailable(str(upstream.status_code))
+    try:
+        job = _job_id(upstream.json().get("id"))
+    except (ValueError, AttributeError):
+        job = None
+    if job is None:
+        raise OcrUnavailable("id")
+    return job
+
+
+def job_status(settings: dict, username: str, job_id: str) -> dict:
+    """{status, text?, error?} zadania konta; OcrJobGone przy 404."""
+    job = _job_id(job_id)
+    if job is None:
+        raise OcrJobGone(job_id)
+    try:
+        upstream = requests.request("GET", settings["url"] + "/v1/jobs/" + job, timeout=FORWARD_TIMEOUT,
+                                    headers=_headers(settings, username))
+    except requests.RequestException as e:
+        raise OcrUnavailable(type(e).__name__) from None
+    if upstream.status_code == 404:
+        raise OcrJobGone(job)
+    if upstream.status_code != 200:
+        raise OcrUnavailable(str(upstream.status_code))
+    try:
+        body = upstream.json()
+    except ValueError:
+        raise OcrUnavailable("json") from None
+    if not isinstance(body, dict):
+        raise OcrUnavailable("json")
+    return body
