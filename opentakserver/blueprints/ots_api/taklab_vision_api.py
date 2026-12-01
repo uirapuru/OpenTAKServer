@@ -876,16 +876,35 @@ def lab_snapshot_ocr(snapshot_id):
     if failure:
         return failure
     ocr_view = view.get("ocr") if isinstance(view, dict) else None
-    if isinstance(ocr_view, dict) and ocr_view.get("state") == "pending" and ocr_view.get("job"):
+    if isinstance(ocr_view, dict) and ocr_view.get("state") == "pending":
         return _finish_ocr(cfg, snapshot_id, view) or _reply(view)  # odczyt już trwa: bez drugiego zadania
-    response, failure = _service(cfg, "GET", f"/v1/env/lab/snapshots/{snapshot_id}/image.jpg")
+    # zajęcie w usłudze przed zleceniem: z dwóch kliknięć naraz zleca tylko to, które wygra
+    claim, failure = _service(cfg, "PATCH", f"/v1/env/lab/snapshots/{snapshot_id}/ocr",
+                              {"state": "pending", "claim": True})
     if failure:
         return failure
-    if response.status_code != 200:
-        return _pass_json(response)
+    if claim.status_code == 409:
+        try:
+            current = claim.json()
+        except ValueError:
+            current = None
+        if isinstance(current, dict):
+            current.pop("error", None)
+            return _reply(current)
+        return _pass_json(claim)
+    if claim.status_code != 200:
+        return _pass_json(claim)
+    response, failure = _service(cfg, "GET", f"/v1/env/lab/snapshots/{snapshot_id}/image.jpg")
+    if failure or response.status_code != 200:
+        _patch_ocr(cfg, snapshot_id, {"state": "failed", "error": MSG_DOWN})
+        return failure or _pass_json(response)
     try:
         job = ocr.submit_image(settings, OCR_LAB_ACCOUNT, response.content, "image/jpeg", archive=False)
+    except ocr.OcrRefused as e:
+        _patch_ocr(cfg, snapshot_id, {"state": "failed", "error": e.message})
+        return _error(e.message, e.status)
     except ocr.OcrUnavailable:
+        _patch_ocr(cfg, snapshot_id, {"state": "failed", "error": ocr.MSG_UNAVAILABLE})
         return _error(ocr.MSG_UNAVAILABLE, 503)
     logger.info(f"taklab vision lab: {viewer.username} asked for OCR of a snapshot")
     return _patch_ocr(cfg, snapshot_id, {"state": "pending", "job": job})

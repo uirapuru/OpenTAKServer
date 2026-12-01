@@ -121,7 +121,8 @@ def test_ocr_submits_without_archive(client, vision_env, as_viewer, ocr):
     assert sent["method"] == "POST" and sent["url"] == "http://ocr:8000/v1/jobs"
     assert sent["headers"]["X-Taklab-Ocr-Archive"] == "no" and sent["headers"]["X-Taklab-Ocr-Account"] == "lab:snapshots"
     assert sent["data"] == b"\xff\xd8\xffx"
-    assert fake.calls[-1][2] == {"state": "pending", "job": JOB}
+    patches = [c[2] for c in fake.calls if c[0] == "PATCH"]
+    assert patches == [{"state": "pending", "claim": True}, {"state": "pending", "job": JOB}]
 
 
 def test_ocr_twice_submits_once(client, vision_env, as_viewer, ocr):
@@ -166,3 +167,27 @@ def test_get_marks_ocr_failed(client, vision_env, as_viewer, ocr):
 def test_status_has_ocr_flag(client, vision_env, as_viewer, ocr):
     as_viewer["name"] = "admin"
     assert client.get("/api/taklab/vision/status").json["ocr"] is True
+
+
+def test_ocr_claim_lost_submits_nothing(client, vision_env, as_viewer, ocr):
+    """Dwa kliknięcia naraz: drugie przegrywa zajęcie w usłudze i nie zleca drugiego zadania."""
+    fake, _ = vision_env
+    as_viewer["name"] = "admin"
+    fake.routes[("GET", "/v1/env/lab/snapshots/5")] = FakeResponse(200, view())
+    fake.routes[("PATCH", "/v1/env/lab/snapshots/5/ocr")] = FakeResponse(409, view(ocr_state="pending") | {"error": "Odczyt tekstu już trwa."})
+    res = client.post("/api/taklab/vision/lab/snapshots/5/ocr")
+    assert res.status_code == 200 and res.json["ocr"]["state"] == "pending"
+    assert ocr.calls == []
+
+
+def test_ocr_submit_failure_marks_failed(client, vision_env, as_viewer, ocr):
+    fake, _ = vision_env
+    as_viewer["name"] = "admin"
+    fake.routes[("GET", "/v1/env/lab/snapshots/5")] = FakeResponse(200, view())
+    fake.routes[("GET", "/v1/env/lab/snapshots/5/image.jpg")] = FakeResponse(200, None, content=b"\xff\xd8\xffx")
+    fake.routes[("PATCH", "/v1/env/lab/snapshots/5/ocr")] = FakeResponse(200, view(ocr_state="pending"))
+    ocr.answers["POST"] = (429, {"error": "Masz już 3 zadania w kolejce."})
+    res = client.post("/api/taklab/vision/lab/snapshots/5/ocr")
+    assert res.status_code == 429 and "3 zadania" in res.json["error"]
+    patches = [c[2] for c in fake.calls if c[0] == "PATCH"]
+    assert patches[-1]["state"] == "failed" and "3 zadania" in patches[-1]["error"]

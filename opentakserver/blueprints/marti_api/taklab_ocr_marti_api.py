@@ -179,6 +179,15 @@ class OcrUnavailable(Exception):
     """Kolejka OCR nie odpowiedziała albo odpowiedziała czymś, czego nie rozumiemy."""
 
 
+class OcrRefused(Exception):
+    """Kolejka odmówiła zadania (np. 429: limit zadań konta); `message` to jej polski komunikat."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
 class OcrJobGone(Exception):
     """Kolejka nie zna już zadania (wygasło albo należy do innego konta)."""
 
@@ -194,6 +203,12 @@ def submit_image(settings: dict, username: str, data: bytes, content_type: str, 
                                     headers=headers)
     except requests.RequestException as e:
         raise OcrUnavailable(type(e).__name__) from None
+    if upstream.status_code in (413, 415, 429):
+        try:
+            message = upstream.json().get("error")
+        except (ValueError, AttributeError):
+            message = None
+        raise OcrRefused(upstream.status_code, message if isinstance(message, str) and message else MSG_UNAVAILABLE)
     if upstream.status_code != 202:
         raise OcrUnavailable(str(upstream.status_code))
     try:
