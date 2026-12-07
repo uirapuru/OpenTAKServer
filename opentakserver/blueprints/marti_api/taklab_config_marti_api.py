@@ -5,12 +5,17 @@ Sekcja "voice" albo "video" jest null, gdy środowisko nie ma tej funkcji
 (brak hosta albo portu), a {"error": ...}, gdy token konta nie nadaje się
 na hasło. Sekcja "ocr" to {"maxBytes": N} albo null, gdy środowisko nie
 ma rozpoznawania tekstu. Sekcja "report" to {"enabled": true} albo null,
-gdy środowisko nie ma usługi raportów misji. Odpowiedzi z tokenem nie wolno buforować ani zapisywać w dzienniku.
+gdy środowisko nie ma usługi raportów misji. Sekcja "rtc" to adresy STUN/TURN
+do rozmów bezpośrednich ({"iceServers": [...], "expires": N}, format
+RTCIceServer) albo null bez STUN i TURN; wpis TURN ma krótkotrwałe
+poświadczenia, więc "rtc" nie wchodzi do skrótu "version". Odpowiedzi z
+tokenem nie wolno buforować ani zapisywać w dzienniku.
 """
 
 import hashlib
 import json
 import sqlite3
+import time
 
 from cryptography.x509.oid import NameOID
 from flask import Blueprint
@@ -22,6 +27,7 @@ from opentakserver.blueprints.marti_api.taklab_ocr_marti_api import config_secti
 from opentakserver.blueprints.marti_api.taklab_report_marti_api import config_section as report_config_section
 from opentakserver.extensions import logger
 from opentakserver.taklab_enrollment_token import enrollment_token
+from opentakserver.taklab_rtc import turn_credentials
 
 taklab_config_marti_api = Blueprint("taklab_config_marti_api", __name__)
 
@@ -70,6 +76,31 @@ def _channels() -> list[dict]:
     ]
 
 
+def _urls(key: str) -> list[str]:
+    return [u.strip() for u in (app.config.get(key) or "").split(",") if u.strip()]
+
+
+def _rtc_section(username: str) -> dict | None:
+    ice_servers = []
+    stun = _urls("OTS_TAKLAB_STUN_URLS")
+    if stun:
+        ice_servers.append({"urls": stun})
+
+    expires = None
+    turn = _urls("OTS_TAKLAB_TURN_URLS")
+    secret = app.config.get("OTS_TAKLAB_TURN_SECRET") or ""
+    if turn and secret:
+        label = (app.config.get("OTS_TAKLAB_TURN_LABEL") or "").strip() or "ots"
+        ttl = int(app.config.get("OTS_TAKLAB_TURN_TTL") or 43200)
+        turn_user, credential = turn_credentials(secret, label, username, int(time.time()), ttl)
+        expires = int(turn_user.split(":", 1)[0])
+        ice_servers.append({"urls": turn, "username": turn_user, "credential": credential})
+
+    if not ice_servers:
+        return None
+    return {"iceServers": ice_servers, "expires": expires}
+
+
 @taklab_config_marti_api.route("/Marti/api/taklab/config")
 def taklab_config():
     cert = verify_client_cert()
@@ -109,6 +140,7 @@ def taklab_config():
     body["version"] = hashlib.sha256(
         json.dumps(body, sort_keys=True).encode()
     ).hexdigest()[:16]
+    body["rtc"] = _rtc_section(username)
 
     response = jsonify(body)
     response.headers["Cache-Control"] = "no-store"

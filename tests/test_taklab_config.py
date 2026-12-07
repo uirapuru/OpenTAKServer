@@ -183,3 +183,72 @@ def test_unreadable_mumble_db_falls_back_to_env(taklab_env, client, cert_user, t
     taklab_env.config["OTS_TAKLAB_MUMBLE_DB"] = str(tmp_path / "missing.sqlite")
     _user(taklab_env)
     assert _get(client).json["voice"]["channels"] == CHANNELS
+
+
+# Sekcja "rtc": adresy STUN/TURN dla rozmów bezpośrednich (taklab_rtc.py).
+# Poświadczenia TURN są krótkotrwałe, więc nie wchodzą do skrótu "version".
+
+
+@pytest.fixture
+def rtc_env(taklab_env):
+    taklab_env.config["OTS_TAKLAB_STUN_URLS"] = "stun:e.taklab.eu:3478"
+    taklab_env.config["OTS_TAKLAB_TURN_URLS"] = "turn:e.taklab.eu:3478?transport=udp"
+    taklab_env.config["OTS_TAKLAB_TURN_SECRET"] = "s3cret"
+    taklab_env.config["OTS_TAKLAB_TURN_LABEL"] = "public"
+    taklab_env.config["OTS_TAKLAB_TURN_TTL"] = 43200
+    return taklab_env
+
+
+def _clock(monkeypatch, now):
+    module = importlib.import_module("opentakserver.blueprints.marti_api.taklab_config_marti_api")
+    monkeypatch.setattr(module.time, "time", lambda: now)
+
+
+def test_rtc_null_without_stun_and_turn(taklab_env, client, cert_user):
+    for key in ("OTS_TAKLAB_STUN_URLS", "OTS_TAKLAB_TURN_URLS", "OTS_TAKLAB_TURN_SECRET"):
+        taklab_env.config[key] = ""
+    _user(taklab_env)
+    assert _get(client).json["rtc"] is None
+
+
+def test_rtc_stun_only_without_turn_secret(rtc_env, client, cert_user):
+    rtc_env.config["OTS_TAKLAB_TURN_SECRET"] = ""
+    _user(rtc_env)
+    assert _get(client).json["rtc"]["iceServers"] == [{"urls": ["stun:e.taklab.eu:3478"]}]
+
+
+def test_rtc_turn_credentials(rtc_env, client, cert_user, monkeypatch):
+    _clock(monkeypatch, 1765200000)
+    _user(rtc_env)
+    rtc = _get(client).json["rtc"]
+    assert rtc["iceServers"] == [
+        {"urls": ["stun:e.taklab.eu:3478"]},
+        {
+            "urls": ["turn:e.taklab.eu:3478?transport=udp"],
+            "username": "1765243200:public:alice",
+            "credential": "t6o5KXunAG0QOMl8tksD/rrA5sM=",
+        },
+    ]
+    assert rtc["expires"] == 1765243200
+
+
+def test_rtc_empty_label_uses_ots(rtc_env, client, cert_user, monkeypatch):
+    _clock(monkeypatch, 1765200000)
+    rtc_env.config["OTS_TAKLAB_TURN_LABEL"] = ""
+    _user(rtc_env)
+    assert _get(client).json["rtc"]["iceServers"][1]["username"] == "1765243200:ots:alice"
+
+
+def test_version_ignores_rtc_credentials(rtc_env, client, cert_user, monkeypatch):
+    _user(rtc_env)
+    _clock(monkeypatch, 1765200000)
+    first = _get(client).json
+    _clock(monkeypatch, 1765200600)
+    second = _get(client).json
+    assert first["version"] == second["version"]
+    assert first["rtc"]["iceServers"][1]["username"] != second["rtc"]["iceServers"][1]["username"]
+
+
+def test_rtc_response_not_cached(rtc_env, client, cert_user):
+    _user(rtc_env)
+    assert _get(client).headers["Cache-Control"] == "no-store"

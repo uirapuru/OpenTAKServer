@@ -71,6 +71,14 @@ class DefaultConfig:
     OTS_TAKLAB_RTSP_PORT = int(os.getenv("OTS_TAKLAB_RTSP_PORT", "0") or 0)
     OTS_TAKLAB_MUMBLE_CHANNELS = os.getenv("OTS_TAKLAB_MUMBLE_CHANNELS", "[]")
     OTS_TAKLAB_MUMBLE_DB = os.getenv("OTS_TAKLAB_MUMBLE_DB", "")
+    # Rozmowy bezpośrednie (taklab_rtc.py): adresy STUN i TURN po przecinku,
+    # wspólny sekret coturn (use-auth-secret), etykieta środowiska w nazwie
+    # użytkownika TURN i czas życia poświadczeń w sekundach
+    OTS_TAKLAB_STUN_URLS = os.getenv("OTS_TAKLAB_STUN_URLS", "")
+    OTS_TAKLAB_TURN_URLS = os.getenv("OTS_TAKLAB_TURN_URLS", "")
+    OTS_TAKLAB_TURN_SECRET = os.getenv("OTS_TAKLAB_TURN_SECRET", "")
+    OTS_TAKLAB_TURN_LABEL = os.getenv("OTS_TAKLAB_TURN_LABEL", "")
+    OTS_TAKLAB_TURN_TTL = int(os.getenv("OTS_TAKLAB_TURN_TTL", "43200") or 43200)
 
     # TAK.gov account link settings
     OTS_TAK_GOV_LINKED = False
