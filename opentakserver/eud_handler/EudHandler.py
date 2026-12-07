@@ -37,6 +37,7 @@ from opentakserver.PasswordValidator import PasswordValidator
 from opentakserver.cot_parser.shared_mission import FEDERATION_USERNAME_PREFIX
 from opentakserver.defaultconfig import DefaultConfig
 from opentakserver.eud_handler.sender_stamp import stamp_sender
+from opentakserver.taklab_rtc import is_rtc_signal
 from opentakserver.extensions import logger as ots_logger, db, ldap_manager
 from opentakserver.functions import iso8601_string_from_datetime, datetime_from_iso8601_string
 
@@ -578,20 +579,23 @@ class EudHandler(socketserver.BaseRequestHandler):
             self.logger.error("RabbitMQ channel is closed, not publishing cot")
             return
 
-        # Route all CoTs to the firehose exchange for plugins and users that connect directly to RabbitMQ
-        self.rabbit_channel.basic_publish(
-            exchange="firehose",
-            body=json.dumps({"uid": self.uid, "cot": str(event)}),
-            routing_key="",
-            properties=pika.BasicProperties(expiration=self.app.config.get("OTS_RABBITMQ_TTL")),
-        )
+        # Taklab: sygnalizacja rozmów bezpośrednich niesie adresy uczestników,
+        # więc idzie tylko do cot_parser, który doręcza ją adresatowi (taklab_rtc.py)
+        if not is_rtc_signal(event.get("type")):
+            # Route all CoTs to the firehose exchange for plugins and users that connect directly to RabbitMQ
+            self.rabbit_channel.basic_publish(
+                exchange="firehose",
+                body=json.dumps({"uid": self.uid, "cot": str(event)}),
+                routing_key="",
+                properties=pika.BasicProperties(expiration=self.app.config.get("OTS_RABBITMQ_TTL")),
+            )
 
-        self.rabbit_channel.basic_publish(
-            exchange="federation",
-            body=json.dumps({"uid": self.uid, "cot": str(event)}),
-            routing_key="outgoing_messages",
-            properties=pika.BasicProperties(expiration="0"),
-        )
+            self.rabbit_channel.basic_publish(
+                exchange="federation",
+                body=json.dumps({"uid": self.uid, "cot": str(event)}),
+                routing_key="outgoing_messages",
+                properties=pika.BasicProperties(expiration="0"),
+            )
 
         # Route all cots to the cot_parser direct exchange to be processed by a pool of cot_parser processes
         self.rabbit_channel.basic_publish(
