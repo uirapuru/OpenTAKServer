@@ -252,3 +252,17 @@ def test_version_ignores_rtc_credentials(rtc_env, client, cert_user, monkeypatch
 def test_rtc_response_not_cached(rtc_env, client, cert_user):
     _user(rtc_env)
     assert _get(client).headers["Cache-Control"] == "no-store"
+
+
+def test_rtc_null_for_federation_account(rtc_env, client, cert_user):
+    # Konta federacji nie dzwonią (taklab_rtc), więc nie dostają poświadczeń przekaźnika
+    cert_user["username"] = "fed_partner"
+    _user(rtc_env, "fed_partner")
+    assert _get(client).json["rtc"] is None
+
+
+def test_version_changes_with_rtc_urls(rtc_env, client, cert_user):
+    _user(rtc_env)
+    first = _get(client).json["version"]
+    rtc_env.config["OTS_TAKLAB_TURN_URLS"] = "turn:inny.taklab.eu:3478?transport=udp"
+    assert _get(client).json["version"] != first

@@ -16,6 +16,7 @@ from opentakserver.functions import (
 from opentakserver.eud_handler.sender_stamp import stamp_sender, strip_sender_elements
 from opentakserver.proto import fig_pb2
 from opentakserver.proto.fig_pb2 import FederatedEvent
+from opentakserver.taklab_rtc import is_rtc_signal
 
 
 def federated_event2cot(federated_event) -> str | None:
@@ -23,6 +24,11 @@ def federated_event2cot(federated_event) -> str | None:
         return None
 
     cot_event = federated_event.event
+
+    # Taklab: sygnalizacja rozmów bezpośrednich (taklab_rtc.py) nie przechodzi
+    # przez federację; fed_daemon pomija zdarzenie, dla którego oddajemy None
+    if is_rtc_signal(cot_event.type):
+        return None
 
     event = Element(
         "event",
@@ -62,6 +68,8 @@ def cot2federated_event(cot: str, node_id: str):
     # "lxml" niżej traktuje znaczniki z podkreślnikiem jak tekst, więc podpis
     # znika wcześniej, w drzewie XML.
     xml_event = BeautifulSoup(cot, "xml").find("event")
+    if xml_event and is_rtc_signal(xml_event.get("type")):
+        return None
     if xml_event:
         stamp_sender(xml_event, None)
         cot = str(xml_event)

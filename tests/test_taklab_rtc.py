@@ -147,3 +147,10 @@ def test_turn_credentials_vector():
         "1765243200:public:alice",
         "t6o5KXunAG0QOMl8tksD/rrA5sM=",
     )
+
+
+def test_recipient_with_only_disabled_groups_is_not_anon(app, dave, frank_disabled):
+    # OTS nie wiąże z __ANON__ urządzenia, które ma jakiekolwiek członkostwo OUT,
+    # także wyłączone (EudHandler), więc konto bez grup też do niego nie zadzwoni
+    with app.app_context():
+        assert not may_signal(dave, "frank-uid")

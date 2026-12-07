@@ -27,7 +27,7 @@ from opentakserver.blueprints.marti_api.taklab_ocr_marti_api import config_secti
 from opentakserver.blueprints.marti_api.taklab_report_marti_api import config_section as report_config_section
 from opentakserver.extensions import logger
 from opentakserver.taklab_enrollment_token import enrollment_token
-from opentakserver.taklab_rtc import turn_credentials
+from opentakserver.taklab_rtc import FEDERATION_USERNAME_PREFIX, turn_credentials
 
 taklab_config_marti_api = Blueprint("taklab_config_marti_api", __name__)
 
@@ -81,6 +81,10 @@ def _urls(key: str) -> list[str]:
 
 
 def _rtc_section(username: str) -> dict | None:
+    # Konta federacji nie dzwonią (taklab_rtc.may_signal), więc bez przekaźnika
+    if username.startswith(FEDERATION_USERNAME_PREFIX):
+        return None
+
     ice_servers = []
     stun = _urls("OTS_TAKLAB_STUN_URLS")
     if stun:
@@ -137,10 +141,14 @@ def taklab_config():
 
     body = {"server": host, "account": username, "voice": voice, "video": video,
             "ocr": ocr_config_section(), "report": report_config_section()}
+    rtc = _rtc_section(username)
+    # Skrót "version" obejmuje adresy STUN/TURN, ale nie krótkotrwałe
+    # poświadczenia: inaczej wtyczka widziałaby zmianę przy każdym pobraniu
+    rtc_urls = [server["urls"] for server in rtc["iceServers"]] if rtc else None
     body["version"] = hashlib.sha256(
-        json.dumps(body, sort_keys=True).encode()
+        json.dumps({**body, "rtc": rtc_urls}, sort_keys=True).encode()
     ).hexdigest()[:16]
-    body["rtc"] = _rtc_section(username)
+    body["rtc"] = rtc
 
     response = jsonify(body)
     response.headers["Cache-Control"] = "no-store"

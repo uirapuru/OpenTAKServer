@@ -33,19 +33,24 @@ def is_rtc_signal(event_type: str | None) -> bool:
 
 
 def _group_names(user_id: int, direction: str) -> set[str]:
+    """Włączone grupy konta w danym kierunku. Konto bez członkostw jest w
+    __ANON__. Strona OUT idzie za EudHandler: urządzenie z jakimkolwiek
+    członkostwem OUT, także wyłączonym, nie czyta z __ANON__. Strona IN idzie
+    za route_cot: konto bez włączonych członkostw IN pisze do __ANON__."""
     from opentakserver.models.Group import Group
     from opentakserver.models.GroupUser import GroupUser
 
     rows = db.session.execute(
-        db.select(Group.name)
+        db.select(Group.name, GroupUser.enabled)
         .join(GroupUser, GroupUser.group_id == Group.id)
-        .where(
-            GroupUser.user_id == user_id,
-            GroupUser.direction == direction,
-            GroupUser.enabled.is_(True),
-        )
-    ).scalars()
-    return set(rows) or {ANON_GROUP}
+        .where(GroupUser.user_id == user_id, GroupUser.direction == direction)
+    ).all()
+    enabled = {name for name, on in rows if on}
+    if enabled:
+        return enabled
+    if direction == Group.OUT and rows:
+        return set()
+    return {ANON_GROUP}
 
 
 def _is_federation(user) -> bool:
