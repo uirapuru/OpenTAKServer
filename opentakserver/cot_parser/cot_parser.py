@@ -79,6 +79,7 @@ from opentakserver.models.FederateGroups import FederateGroups
 from opentakserver.models.FederationGroups import FederationGroups
 from opentakserver.proto import atak_pb2
 from opentakserver.eud_handler.sender_stamp import CAMERA_COMMAND_TYPE, CHAT_TYPE, stamp_sender
+from opentakserver.taklab_rtc import is_rtc_signal, may_signal
 
 # Stamp with the sender's account name, added to every direct message.
 # Clients cannot forge it because every copy they send is removed first.
@@ -1372,6 +1373,40 @@ class CoTController:
             stamp_sender(event, None)
         elif event_type in (CHAT_TYPE, CAMERA_COMMAND_TYPE):
             stamp_sender(event, username, permissions)
+        elif is_rtc_signal(event_type):
+            # Sygnalizacja rozmów bezpośrednich: odbiorca wierzy tylko temu podpisowi
+            stamp_sender(event, None if username.startswith(FEDERATION_USERNAME_PREFIX) else username)
+
+    def route_rtc_signal(self, event, uid: str, user_id: int | None):
+        """Taklab: sygnalizacja rozmów bezpośrednich (taklab_rtc.py).
+
+        Tylko <dest uid> ze wspólnej grupy OTS, nigdy grupy ani __ANON__,
+        nigdy <dest callsign> (znak wywoławczy nie wskazuje urządzenia
+        jednoznacznie). Bez konta nadawcy komunikat przepada.
+        """
+        if not user_id:
+            return
+
+        stamped = False
+        for destination in event.find_all("dest"):
+            dest_uid = destination.attrs.get("uid")
+            if not dest_uid or dest_uid == uid:
+                continue
+            with self.context:
+                allowed = may_signal(user_id, dest_uid)
+            if not allowed:
+                continue
+            if not stamped:
+                self.stamp_origin(event, user_id)
+                stamped = True
+            self.rabbit_channel.basic_publish(
+                exchange="dms",
+                routing_key=dest_uid,
+                body=json.dumps({"uid": uid, "cot": str(event)}),
+                properties=pika.BasicProperties(
+                    expiration=self.context.app.config.get("OTS_RABBITMQ_TTL")
+                ),
+            )
 
     def route_cot(self, event, uid: str, user_id: int):
         if not uid or uid == self.context.app.config.get("OTS_NODE_ID"):
@@ -1383,6 +1418,10 @@ class CoTController:
         # Taklab: podpis nadawcy czatu od klienta znika; serwerowy dopisuje
         # stamp_origin przy wiadomości bezpośredniej (sender_stamp.py)
         stamp_sender(event, None)
+
+        if is_rtc_signal(event.attrs.get("type")):
+            self.route_rtc_signal(event, uid, user_id)
+            return
 
         destinations = event.find_all("dest")
         if destinations:
@@ -1501,7 +1540,11 @@ class CoTController:
                 # Zapisane i odtwarzane z misji zdarzenia nie niosą podpisu nadawcy
                 stamp_sender(event, None)
 
-                if event.attrs.get("type") == MAP_SNAPSHOT_TYPE:
+                if event.attrs.get("type") == MAP_SNAPSHOT_TYPE or is_rtc_signal(
+                    event.attrs.get("type")
+                ):
+                    # Taklab: sygnalizacja rozmów bezpośrednich niesie adresy
+                    # uczestników, więc tak jak zrzut mapy idzie dalej bez zapisu
                     # A map snapshot shows what the user has on screen, route it but store nothing
                     self.route_cot(event, uid, body.get("user_id"))
                     self.rabbit_channel.basic_ack(delivery_tag=basic_deliver.delivery_tag)

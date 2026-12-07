@@ -5,7 +5,8 @@ Przed rozesłaniem komunikatu serwer usuwa element SENDER_TAG przysłany przez
 klienta (w każdym typie komunikatu) i do czatu (b-t-f) dopisuje konto, które
 rozpoznał przy połączeniu. Polecenie kamery (t-x-taklab-camera) dostaje do tego
 uprawnienia konta (atrybut permissions, nazwy po przecinku, posortowane),
-liczone przy każdym komunikacie. Wywołanie bez permissions (EudHandler,
+liczone przy każdym komunikacie. Sygnalizacja rozmów bezpośrednich
+(t-x-taklab-rtc*) dostaje samo konto, jak czat. Wywołanie bez permissions (EudHandler,
 federacja) tylko czyści. Odbiorca, np. stacja leśna wtyczki TakLab, wierzy
 tylko temu elementowi.
 """
@@ -15,6 +16,8 @@ from xml.etree.ElementTree import Element
 
 from bs4 import BeautifulSoup
 from bs4.element import Tag
+
+from opentakserver.taklab_rtc import is_rtc_signal
 
 SENDER_TAG = "__taklab_sender"
 CHAT_TYPE = "b-t-f"
@@ -32,7 +35,7 @@ def stamp_sender(event: Tag, username: str | None, permissions: Iterable[str] | 
     attrs = {"username": username}
     if event_type == CAMERA_COMMAND_TYPE and permissions is not None:
         attrs["permissions"] = ",".join(sorted(permissions))
-    elif event_type != CHAT_TYPE:
+    elif event_type != CHAT_TYPE and not is_rtc_signal(event_type):
         return
 
     factory = BeautifulSoup("", "xml")
