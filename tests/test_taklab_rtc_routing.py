@@ -66,7 +66,7 @@ def carol(app):
 
 def dest(**attrs):
     inner = "".join(f'<dest {k}="{v}"/>' for k, v in attrs.items())
-    return f"<marti>{inner}</marti>"
+    return f'<__taklab_rtc v="1" kind="invite" session="s1" from="{SENDER_UID}" data="e30="/><marti>{inner}</marti>'
 
 
 def test_signal_to_shared_group_delivered_once_with_stamp(controller, kaszub_in_biali, bob, sender_eud):
@@ -121,3 +121,15 @@ def test_chat_by_callsign_still_routed_and_stored(app, controller, user_id, send
     assert key == "stacja1"
     assert senders(body["cot"]) == ["kaszub"]
     assert stored_types(app) == ["b-t-f"]
+
+
+def test_signal_with_someone_elses_from_dropped(controller, kaszub_in_biali, bob, sender_eud):
+    forged = '<__taklab_rtc v="1" kind="group-sync" session="g1" from="bob-uid" data="e30="/>'
+    deliver(controller, make_event(forged + '<marti><dest uid="bob-uid"/></marti>', event_type=RTC), kaszub_in_biali)
+    assert published(controller, "dms") == []
+
+
+def test_signal_with_two_bodies_dropped(controller, kaszub_in_biali, bob, sender_eud):
+    two = dest(uid="bob-uid").replace("<marti>", f'<__taklab_rtc v="1" kind="hangup" session="s2" from="{SENDER_UID}" data="e30="/><marti>')
+    deliver(controller, make_event(two, event_type=RTC), kaszub_in_biali)
+    assert published(controller, "dms") == []

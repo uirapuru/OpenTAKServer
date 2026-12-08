@@ -79,7 +79,7 @@ from opentakserver.models.FederateGroups import FederateGroups
 from opentakserver.models.FederationGroups import FederationGroups
 from opentakserver.proto import atak_pb2
 from opentakserver.eud_handler.sender_stamp import CAMERA_COMMAND_TYPE, CHAT_TYPE, stamp_sender
-from opentakserver.taklab_rtc import is_rtc_signal, may_signal
+from opentakserver.taklab_rtc import RTC_ELEMENT, is_rtc_signal, may_signal
 
 # Stamp with the sender's account name, added to every direct message.
 # Clients cannot forge it because every copy they send is removed first.
@@ -1385,6 +1385,12 @@ class CoTController:
         jednoznacznie). Bez konta nadawcy komunikat przepada.
         """
         if not user_id:
+            return
+        # Pole "from" pisze klient; odbiorca odpowiada na nie i według niego
+        # sprawdza członkostwo w grupie. Serwer zna urządzenie połączenia, więc
+        # komunikat z cudzym "from" przepada (przegląd 8 XII 2026).
+        bodies = event.find_all(RTC_ELEMENT)
+        if len(bodies) != 1 or bodies[0].attrs.get("from") != uid:
             return
 
         stamped = False

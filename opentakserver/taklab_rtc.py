@@ -24,6 +24,7 @@ import hmac
 from opentakserver.extensions import db
 
 RTC_TYPE_PREFIX = "t-x-taklab-rtc"
+RTC_ELEMENT = "__taklab_rtc"
 FEDERATION_USERNAME_PREFIX = "fed_"
 ANON_GROUP = "__ANON__"
 
