@@ -61,7 +61,8 @@ class MissionChange(db.Model):
         json = {
             "isFederatedChange": self.isFederatedChange,
             "type": self.change_type,
-            "contentUid": self.content_uid,
+            # TAK Server puts the object's UID here for CoT changes too, not only for files
+            "contentUid": self.content_uid or self.mission_uid,
             "missionName": self.mission_name,
             "timestamp": iso8601_string_from_datetime(self.timestamp),
             "creatorUid": self.creator_uid if self.creator_uid else "",
