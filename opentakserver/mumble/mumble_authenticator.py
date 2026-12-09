@@ -6,7 +6,7 @@ from flask_ldap3_login import AuthenticationResponseStatus
 from flask_security import verify_password
 
 from ..extensions import ldap_manager
-from .auth_rules import decide, parse_display_name
+from .auth_rules import DeviceSlots, decide, parse_display_name
 
 # Load up Murmur slice file into Ice (Ice 3.8: one list argument)
 Ice.loadSlice(
@@ -30,6 +30,7 @@ class MumbleAuthenticator(Murmur.ServerUpdatingAuthenticator):
         self.app: Flask = app
         self.logger = logger
         self.ice = ice
+        self.slots = DeviceSlots()
 
     def authenticate(self, username, password, certlist, certhash, strong, current=None):
         """
@@ -61,6 +62,8 @@ class MumbleAuthenticator(Murmur.ServerUpdatingAuthenticator):
                 Token.belongs_to,
                 check_password,
                 self.app.config.get("OTS_MUMBLE_SHARED_PASSWORD") or "",
+                certhash=certhash or "",
+                slots=self._device_slots(),
             )
 
         if user_id >= 0:
@@ -68,6 +71,12 @@ class MumbleAuthenticator(Murmur.ServerUpdatingAuthenticator):
         elif user_id == -1:
             self.logger.warning("Mumble auth: rejected {}".format(username))
         return user_id, new_name or "", []
+
+    def _device_slots(self) -> DeviceSlots:
+        # Testy tworzą obiekt bez __init__.
+        if getattr(self, "slots", None) is None:
+            self.slots = DeviceSlots()
+        return self.slots
 
     def idToTexture(self, id, current=None):
         return b""

@@ -38,3 +38,25 @@ def test_shared_password_falls_through():
     auth.app.config.get.side_effect = lambda key, *a: "wspolne" if key == "OTS_MUMBLE_SHARED_PASSWORD" else None
 
     assert auth.authenticate("ADMIN-CloudTAK", "wspolne", None, None, None) == (-2, "", [])
+
+
+def test_certhash_passed_to_rules(monkeypatch):
+    from types import SimpleNamespace
+
+    import opentakserver.mumble.mumble_authenticator as mod
+    from opentakserver.models.Token import Token
+
+    auth, datastore = make_authenticator()
+    datastore.find_user.return_value = SimpleNamespace(active=True, password="p")
+    auth.app.config.get.side_effect = lambda key, *a: None
+    monkeypatch.setattr(mod, "verify_password", lambda given, stored: given == "p")
+    monkeypatch.setattr(Token, "belongs_to", staticmethod(lambda token, username: False))
+
+    first = auth.authenticate("Alfa (pluton1)", "p", [], "hash-a", False)
+    second = auth.authenticate("Alfa (pluton1)", "p", [], "hash-b", False)
+    again = auth.authenticate("Alfa (pluton1)", "p", [], "hash-a", False)
+
+    assert first[1] == "Alfa (pluton1)"
+    assert second[1] == "Alfa-2 (pluton1)"
+    assert first[0] != second[0]
+    assert again == first

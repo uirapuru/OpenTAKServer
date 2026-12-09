@@ -93,3 +93,68 @@ def test_empty_shared_password_never_falls_through():
 
 def test_superuser_falls_through():
     assert run("SuperUser", "x") == (-2, None)
+
+
+# taklab 9 XII 2026 (kraszczady): dwa urządzenia z tym samym kontem i znakiem
+# wyrzucały się nawzajem co 2 s ("Disconnecting ghost"). Urządzenie rozpoznajemy
+# po skrócie certyfikatu klienta TLS (Murmur sprawdza posiadanie klucza).
+
+from opentakserver.mumble.auth_rules import DeviceSlots  # noqa: E402
+
+
+def run_device(name, certhash, slots, now=0.0):
+    return decide(
+        name, "haslo", users(pluton1=account()), tokens(set()), verify, SHARED,
+        certhash=certhash, slots=slots, now=now,
+    )
+
+
+def test_device_id_differs_from_legacy_and_between_devices():
+    legacy = session_id("pluton1", "Alfa 1")
+    a = session_id("pluton1", "Alfa 1", "hash-a")
+    b = session_id("pluton1", "Alfa 1", "hash-b")
+    assert len({legacy, a, b}) == 3
+    assert all(1_000_000_000 <= x < 2_000_000_000 for x in (a, b))
+
+
+def test_two_devices_same_name_get_distinct_ids_and_names():
+    slots = DeviceSlots()
+    first = run_device("Alfa 1 (pluton1)", "hash-a", slots)
+    second = run_device("Alfa 1 (pluton1)", "hash-b", slots)
+    assert first == (session_id("pluton1", "Alfa 1", "hash-a"), "Alfa 1 (pluton1)")
+    assert second == (session_id("pluton1", "Alfa 1", "hash-b"), "Alfa 1-2 (pluton1)")
+
+
+def test_reconnect_of_same_device_keeps_id_and_name():
+    slots = DeviceSlots()
+    run_device("Alfa 1 (pluton1)", "hash-a", slots)
+    second = run_device("Alfa 1 (pluton1)", "hash-b", slots)
+    again = run_device("Alfa 1 (pluton1)", "hash-b", slots, now=60)
+    assert again == second  # ten sam identyfikator = Murmur wyrzuca tylko jego własny duch
+
+
+def test_slot_freed_after_idle_ttl():
+    slots = DeviceSlots(ttl_s=3600)
+    run_device("Alfa 1 (pluton1)", "hash-a", slots, now=0)
+    run_device("Alfa 1 (pluton1)", "hash-b", slots, now=0)
+    third = run_device("Alfa 1 (pluton1)", "hash-c", slots, now=7200)
+    assert third[1] == "Alfa 1 (pluton1)"
+
+
+def test_slots_are_per_account_and_callsign():
+    slots = DeviceSlots()
+    run_device("Alfa 1 (pluton1)", "hash-a", slots)
+    assert run_device("Alfa 2 (pluton1)", "hash-b", slots)[1] == "Alfa 2 (pluton1)"
+
+
+def test_without_certificate_old_behaviour():
+    slots = DeviceSlots()
+    assert run_device("Alfa 1 (pluton1)", "", slots) == (
+        session_id("pluton1", "Alfa 1"), "Alfa 1 (pluton1)")
+
+
+def test_rejected_login_takes_no_slot():
+    slots = DeviceSlots()
+    assert decide("Alfa 1 (pluton1)", "zle", users(pluton1=account()), tokens(set()), verify,
+                  SHARED, certhash="hash-x", slots=slots, now=0) == (-1, None)
+    assert run_device("Alfa 1 (pluton1)", "hash-a", slots)[1] == "Alfa 1 (pluton1)"
