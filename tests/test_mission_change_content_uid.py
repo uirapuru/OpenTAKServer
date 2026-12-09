@@ -44,3 +44,36 @@ def test_file_change_keeps_file_uid_as_content_uid(mission_app):
     change.content_uid = "file-uid-1"
     change.mission_uid = None
     assert change.to_json()["contentUid"] == "file-uid-1"
+
+
+def add_group(app, name="__ANON__"):
+    from opentakserver.models.Group import Group
+    from opentakserver.models.GroupMission import GroupMission
+
+    with app.app_context():
+        group = db.session.query(Group).filter_by(name=name).first()
+        if group is None:
+            group = Group()
+            group.name = name
+            group.type = Group.SYSTEM
+            db.session.add(group)
+            db.session.flush()
+        link = GroupMission()
+        link.mission_name = MISSION
+        link.group_id = group.id
+        db.session.add(link)
+        db.session.commit()
+
+
+def test_single_mission_lists_group_names_like_tak_server(mission_app, server_key):
+    """TAK Server i node-tak (CloudTAK) mają groups jako listę nazw. TAKX odrzucał
+    całą misję ("Failed downloading feed"), gdy OTS oddawał obiekty {id, name}."""
+    add_group(mission_app)
+
+    response = mission_app.test_client().get(
+        f"/Marti/api/missions/{MISSION}?changes=true&logs=true",
+        headers=auth_headers(server_key),
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.get_json()["data"][0]["groups"] == ["__ANON__"]
