@@ -70,6 +70,11 @@ from opentakserver.models.TaklabRecording import (
 
 CLOUDTAK_UID_PREFIX = "ANDROID-CloudTAK-"
 MARKER_PREFIX = "taklab-recording-"
+# Kinds that get a map marker. Voice messages do not (user decision 11 XII
+# 2026: "nie oznaczaj głosówki na mapie"); they stay in the registry, the
+# "Nagrania" page and the journal. Markers sent before that are withdrawn by
+# the janitor (withdraw_unmarked).
+MARKER_KINDS = ("video", "scan")
 MARKER_TYPES = {"video": "b-i-v", "voice": "b-i-x-i", "scan": "b-i-x-i"}
 MARKER_STALE = timedelta(days=365)
 TRACK_MAX_POINTS = 500
@@ -457,6 +462,8 @@ def _route(xml: str, user) -> None:
 
 def publish_marker(rec: TaklabRecording, config: Settings) -> bool:
     """Publish (or refresh, same uid) the marker; only with a position and a known author."""
+    if rec.kind not in MARKER_KINDS:
+        return False
     user = find_user(rec.account)
     if user is None or rec.latitude is None or rec.longitude is None:
         return False
@@ -472,6 +479,23 @@ def remove_marker(rec: TaklabRecording) -> None:
     if user is None:
         return
     _route(delete_event(rec), user)
+
+
+def withdraw_unmarked() -> int:
+    """Withdraw markers of kinds that no longer get one (voice); returns how many rows changed."""
+    rows = (
+        db.session.query(TaklabRecording)
+        .filter(TaklabRecording.kind.notin_(MARKER_KINDS), TaklabRecording.marker_uid.isnot(None))
+        .all()
+    )
+    for rec in rows:
+        remove_marker(rec)
+        rec.marker_uid = None
+        db.session.add(rec)
+    if rows:
+        db.session.commit()
+        logger.info(f"taklab recordings: withdrew {len(rows)} voice marker(s)")
+    return len(rows)
 
 
 # --- files and space ---------------------------------------------------------
@@ -945,6 +969,7 @@ def finalize_idle_videos(config: Settings, now: datetime | None = None) -> int:
 
 def janitor_step(config: Settings) -> None:
     with _janitor_lock:
+        withdraw_unmarked()
         finalize_idle_videos(config)
         expire(config)
         enforce_space(config)

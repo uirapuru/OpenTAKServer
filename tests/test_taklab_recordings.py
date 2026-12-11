@@ -195,8 +195,12 @@ def test_ingest_jest_idempotentny_po_source_ref(client, world):
 # --- znacznik na mapie --------------------------------------------------------
 
 
+def scan(client, **fields):
+    return ingest(client, kind="scan", data=JPEG, mime="image/jpeg", token=OCR_TOKEN, **fields)
+
+
 def test_znacznik_cot_bez_tokenu_do_grup_autora(client, world):
-    res = ingest(client, author="Alfa (alice)", started_at=(world["t0"] + timedelta(seconds=5)).isoformat())
+    res = scan(client, author="Alfa (alice)", started_at=(world["t0"] + timedelta(seconds=5)).isoformat())
     rec_id = res.json["id"]
     xml, author = world["sent"][-1]
     assert author == "alice"
@@ -212,20 +216,50 @@ def test_znacznik_cot_bez_tokenu_do_grup_autora(client, world):
     link = detail.find("link")
     assert link.attrib == {"uid": f"rec:{rec_id}", "relation": "r-u", "type": "taklab-recording"}
     marker = detail.find("__taklab_recording")
-    assert marker.get("id") == rec_id and marker.get("kind") == "voice"
+    assert marker.get("id") == rec_id and marker.get("kind") == "scan"
     remarks = detail.find("remarks").text
-    assert "Głosówka" in remarks and "Alfa (alice)" in remarks
+    assert "Skan" in remarks and "Alfa (alice)" in remarks
     for secret in (INGEST_TOKEN, OCR_TOKEN, "token", "jwt", "password"):
         assert secret not in xml
 
 
 def test_bez_pozycji_nie_ma_znacznika(client, world):
-    ingest(client, author="Echo (erin)")
+    scan(client, author="Echo (erin)")
     assert world["sent"] == []
 
 
+def test_glosowka_nie_ma_znacznika(client, world):
+    """Decyzja usera z 11 XII 2026: głosówka nie trafia na mapę, zostaje w rejestrze."""
+    res = ingest(client, author="Alfa (alice)", source_ref="voice:11")
+    assert res.status_code == 201, res.text
+    assert world["sent"] == []
+    as_user(world, "admin")
+    assert client.patch(f"/api/taklab/recordings/{res.json['id']}", json={"name": "Nowa"}).status_code == 200
+    assert world["sent"] == []
+
+
+def test_sprzatacz_wycofuje_dawne_znaczniki_glosowek(client, world, app):
+    core = importlib.import_module(CORE)
+    from opentakserver.extensions import db
+    from opentakserver.models.TaklabRecording import TaklabRecording
+
+    rec_id = ingest(client, author="Alfa (alice)", source_ref="voice:12").json["id"]
+    with app.app_context():
+        rec = db.session.get(TaklabRecording, rec_id)
+        rec.marker_uid = core.MARKER_PREFIX + rec_id
+        db.session.commit()
+        assert core.withdraw_unmarked() == 1
+        assert db.session.get(TaklabRecording, rec_id).marker_uid is None
+        assert core.withdraw_unmarked() == 0
+    xml, author = world["sent"][-1]
+    event = ET.fromstring(xml)
+    assert event.get("type") == "t-x-d-d" and author == "alice"
+    assert event.find("detail/link").get("uid") == f"taklab-recording-{rec_id}"
+    assert len(world["sent"]) == 1
+
+
 def test_usuniecie_wysyla_forcedelete(client, world):
-    rec_id = ingest(client, author="Alfa (alice)").json["id"]
+    rec_id = scan(client, author="Alfa (alice)").json["id"]
     as_user(world, "admin")
     assert client.delete(f"/api/taklab/recordings/{rec_id}").status_code == 200
     xml, author = world["sent"][-1]
@@ -544,8 +578,8 @@ def test_retencja_kasuje_stare_i_zdejmuje_znacznik(client, world, app):
         db.session.add(Point(uid="ANDROID-alice", device_uid="ANDROID-alice", latitude=51.0,
                              longitude=17.0, timestamp=long_ago - timedelta(minutes=1)))
         db.session.commit()
-    old = ingest(client, author="Alfa (alice)", started_at=long_ago.isoformat()).json["id"]
-    fresh = ingest(client, author="Alfa (alice)").json["id"]
+    old = scan(client, author="Alfa (alice)", started_at=long_ago.isoformat()).json["id"]
+    fresh = scan(client, author="Alfa (alice)").json["id"]
     with app.app_context():
         assert core.expire(core.settings()) == 1
     as_user(world, "admin")
