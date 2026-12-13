@@ -25,6 +25,7 @@ from flask import jsonify
 from opentakserver.blueprints.marti_api.marti_api import verify_client_cert
 from opentakserver.blueprints.marti_api.taklab_ocr_marti_api import config_section as ocr_config_section
 from opentakserver.blueprints.marti_api.taklab_report_marti_api import config_section as report_config_section
+from opentakserver.blueprints.marti_api.taklab_voice_marti_api import history_allowed
 from opentakserver.extensions import logger
 from opentakserver.taklab_enrollment_token import enrollment_token
 from opentakserver.taklab_rtc import FEDERATION_USERNAME_PREFIX, turn_credentials
@@ -131,6 +132,7 @@ def taklab_config():
         voice = {"error": error} if error else {
             "host": host, "port": mumble_port, "username": username,
             "token": token, "channels": _channels(),
+            "history": history_allowed(username),
         }
     video = None
     if want_video:

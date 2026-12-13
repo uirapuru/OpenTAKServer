@@ -91,7 +91,7 @@ def test_config_for_cert_account(taklab_env, client, cert_user):
     assert body["server"] == "e.taklab.eu"
     assert body["voice"] == {
         "host": "e.taklab.eu", "port": 30005, "username": "alice",
-        "token": f"JWT-alice-{token_id}", "channels": CHANNELS,
+        "token": f"JWT-alice-{token_id}", "channels": CHANNELS, "history": False,
     }
     assert body["video"] == {
         "host": "e.taklab.eu", "port": 30006, "path": "alice", "username": "alice",
@@ -266,3 +266,16 @@ def test_version_changes_with_rtc_urls(rtc_env, client, cert_user):
     first = _get(client).json["version"]
     rtc_env.config["OTS_TAKLAB_TURN_URLS"] = "turn:inny.taklab.eu:3478?transport=udp"
     assert _get(client).json["version"] != first
+
+
+def test_voice_history_flag(taklab_env, client, cert_user, monkeypatch):
+    _user(taklab_env)
+    _token(taklab_env)
+    assert _get(client).json["voice"]["history"] is False  # bez rejestru
+    monkeypatch.setenv("OTS_TAKLAB_VOICE_URL", "http://e-voice:8080")
+    monkeypatch.setenv("OTS_TAKLAB_VOICE_TOKEN", "t")
+    monkeypatch.setenv("OTS_TAKLAB_VOICE_HISTORY_USERS", "*")
+    monkeypatch.delenv("OTS_TAKLAB_VOICE_HISTORY_BLOCKED", raising=False)
+    assert _get(client).json["voice"]["history"] is True
+    monkeypatch.setenv("OTS_TAKLAB_VOICE_HISTORY_BLOCKED", "alice")
+    assert _get(client).json["voice"]["history"] is False
