@@ -270,7 +270,7 @@ def test_order_body_and_password_not_logged(app, client, report_env, cert_user, 
 
 def test_config_has_report_section(app, client, report_env, cert_user):
     _user(app)
-    assert client.get("/Marti/api/taklab/config").json["report"] == {"enabled": True}
+    assert client.get("/Marti/api/taklab/config").json["report"] == {"enabled": True, "timeline": True}
 
 
 def test_config_report_null_when_off(app, client, report_off, cert_user, monkeypatch):
@@ -415,3 +415,55 @@ def test_unknown_mission_still_verifies_a_hash(app, client, report_env, monkeypa
     assert _check(client, {"name": "Nie ma", "password": "p1"}).json == {"ok": False}
     assert _check(client, {"name": "Otwarta", "password": "p2"}).json == {"ok": False}
     assert calls == ["p1", "p2"]
+
+
+# --- Oś czasu mapy ---
+
+TIMELINE = {"since": "2026-12-12T00:00:00Z", "until": "2026-12-13T00:00:00Z", "step": "60"}
+
+
+def test_timeline_requires_cert_and_account(app, client, report_env, cert_user, upstream):
+    cert_user["username"] = None
+    assert client.get("/Marti/api/taklab/timeline", query_string=TIMELINE).status_code == 403
+    cert_user["username"] = "ghost"
+    assert client.get("/Marti/api/taklab/timeline", query_string=TIMELINE).status_code == 403
+    assert upstream.calls == []
+
+
+def test_timeline_off_without_report_service(app, client, report_off, cert_user, upstream):
+    _user(app)
+    assert client.get("/Marti/api/taklab/timeline", query_string=TIMELINE).status_code == 404
+    assert upstream.calls == []
+
+
+def test_timeline_forwards_account_and_only_known_params(app, client, report_env, cert_user, upstream):
+    _user(app)
+    upstream.status = 200
+    upstream.body = {"tracks": [], "objects": [], "step": 60}
+    r = client.get("/Marti/api/taklab/timeline", query_string={**TIMELINE, "evil": "1"},
+                   headers={"X-Report-User": "administrator"})
+    assert r.status_code == 200 and r.json == upstream.body
+    assert r.headers["Cache-Control"] == "no-store"
+    (call,) = upstream.calls
+    assert call["method"] == "GET" and call["url"] == "http://e-report:8080/api/v1/timeline"
+    assert call["headers"] == {"X-Report-Token": TOKEN, "X-Report-User": "alice"}
+    assert call["params"] == TIMELINE
+
+
+def test_timeline_passes_service_refusals(app, client, report_env, cert_user, upstream):
+    _user(app)
+    for status in (400, 403, 429):
+        upstream.status = status
+        upstream.body = {"detail": "x", "error": "Powód."}
+        r = client.get("/Marti/api/taklab/timeline", query_string=TIMELINE)
+        assert r.status_code == status and r.json["error"] == "Powód."
+    upstream.status = 500
+    assert client.get("/Marti/api/taklab/timeline", query_string=TIMELINE).status_code == 503
+    upstream.raise_error = requests.ConnectionError("down")
+    assert client.get("/Marti/api/taklab/timeline", query_string=TIMELINE).status_code == 503
+
+
+def test_timeline_rejects_long_params(app, client, report_env, cert_user, upstream):
+    _user(app)
+    r = client.get("/Marti/api/taklab/timeline", query_string={**TIMELINE, "since": "x" * 41})
+    assert r.status_code == 400 and upstream.calls == []

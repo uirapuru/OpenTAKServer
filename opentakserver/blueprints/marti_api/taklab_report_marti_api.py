@@ -9,6 +9,10 @@ and forwards the call to the report service of this environment
 account in X-Report-User. The service owns permissions, jobs and files;
 another account's report is 404 there.
 
+/Marti/api/taklab/timeline: the map timeline (what stood on the map over a
+period, filtered for the account) from the same service, for the TakLab
+plugins; query parameters since, until (ISO 8601 with a zone) and step (s).
+
 /api/taklab/report/...: routes the report service itself calls on 8081,
 authorised only with the same token. They read a stored file by hash and
 check a mission password (hashed by Flask-Security with a key the service
@@ -48,7 +52,9 @@ taklab_report_marti_api = Blueprint("taklab_report_marti_api", __name__)
 FORWARD_TIMEOUT = (5, 25)
 MAX_ORDER_BYTES = 64 * 1024
 MAX_FILE_BYTES = 5 * 1024 * 1024
-PASSED_STATUSES = {200, 202, 400, 404, 409, 429, 503}
+PASSED_STATUSES = {200, 202, 400, 403, 404, 409, 429, 503}
+_TIMELINE_PARAMS = ("since", "until", "step")
+_MAX_PARAM = 40
 _REPORT_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 _FILE_HASH = re.compile(r"[0-9a-f]{32,64}")
 _DOWNLOAD_HEADERS = ("Content-Type", "Content-Disposition", "Content-Length")
@@ -63,6 +69,7 @@ MSG_BAD_HASH = "Nieprawidłowy skrót pliku."
 MSG_NO_FILE = "Nie ma takiego pliku."
 MSG_NOT_FOUND = "Nie znaleziono."
 MSG_FILE_TOO_LARGE = "Plik jest za duży (limit 5 MB)."
+MSG_BAD_TIMELINE = "Nieprawidłowy przedział osi czasu."
 
 
 def report_settings() -> dict | None:
@@ -76,7 +83,7 @@ def report_settings() -> dict | None:
 
 def config_section() -> dict | None:
     """The "report" section of /Marti/api/taklab/config."""
-    return None if report_settings() is None else {"enabled": True}
+    return None if report_settings() is None else {"enabled": True, "timeline": True}
 
 
 def _reply(body, status: int) -> Response:
@@ -165,6 +172,23 @@ def report_collection():
         return _error(MSG_TOO_LARGE, 413)
     headers["Content-Type"] = "application/json"
     return _forward("POST", "/api/v1/reports", settings, data=body, headers=headers)
+
+
+@taklab_report_marti_api.route("/Marti/api/taklab/timeline", methods=["GET"])
+def map_timeline():
+    username, settings, refusal = _prepare()
+    if refusal:
+        return refusal
+    params = {}
+    for name in _TIMELINE_PARAMS:
+        value = request.args.get(name)
+        if value is None:
+            continue
+        if len(value) > _MAX_PARAM:
+            return _error(MSG_BAD_TIMELINE, 400)
+        params[name] = value
+    return _forward("GET", "/api/v1/timeline", settings, headers=_headers(settings, username),
+                    params=params)
 
 
 @taklab_report_marti_api.route("/Marti/api/taklab/report/<report_id>", methods=["GET", "DELETE"])
