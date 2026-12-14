@@ -1393,9 +1393,18 @@ class CoTController:
         if len(bodies) != 1 or bodies[0].attrs.get("from") != uid:
             return
 
+        # Adresat: to="uid" w treści sygnalizacji, a bez niego <dest uid> (CloudTAK).
+        # Commo w ATAK i TAKX przepisuje <marti> każdą drogą wysyłki (rozgłaszanie
+        # wycina, wysyłka do kontaktu wstawia <dest callsign>), więc wtyczki TakLab
+        # podają adresata w to= (14 XII 2026). Nadal tylko uid, nigdy callsign.
+        to = bodies[0].attrs.get("to")
+        if to:
+            dest_uids = [to]
+        else:
+            dest_uids = [d.attrs.get("uid") for d in event.find_all("dest")]
+
         stamped = False
-        for destination in event.find_all("dest"):
-            dest_uid = destination.attrs.get("uid")
+        for dest_uid in dest_uids:
             if not dest_uid or dest_uid == uid:
                 continue
             with self.context:

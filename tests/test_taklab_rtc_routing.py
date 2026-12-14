@@ -133,3 +133,37 @@ def test_signal_with_two_bodies_dropped(controller, kaszub_in_biali, bob, sender
     two = dest(uid="bob-uid").replace("<marti>", f'<__taklab_rtc v="1" kind="hangup" session="s2" from="{SENDER_UID}" data="e30="/><marti>')
     deliver(controller, make_event(two, event_type=RTC), kaszub_in_biali)
     assert published(controller, "dms") == []
+
+
+def body_to(to, marti=""):
+    return f'<__taklab_rtc v="1" kind="invite" session="s1" from="{SENDER_UID}" to="{to}" data="e30="/>{marti}'
+
+
+def test_signal_routed_by_to_when_commo_rewrote_marti(controller, kaszub_in_biali, bob, sender_eud):
+    # Commo w ATAK i TAKX zamienia <dest uid> na <dest callsign>; adresat jedzie w to=
+    deliver(controller, make_event(body_to("bob-uid", '<marti><dest callsign="BOB"/></marti>'), event_type=RTC), kaszub_in_biali)
+
+    [(key, body)] = published(controller, "dms")
+    assert key == "bob-uid"
+    assert senders(body["cot"]) == ["kaszub"]
+
+
+def test_signal_routed_by_to_without_marti(controller, kaszub_in_biali, bob, sender_eud):
+    deliver(controller, make_event(body_to("bob-uid"), event_type=RTC), kaszub_in_biali)
+    assert [key for key, _ in published(controller, "dms")] == ["bob-uid"]
+
+
+def test_to_takes_precedence_over_marti(controller, kaszub_in_biali, bob, carol, sender_eud):
+    _join_bob_carol_marti = '<marti><dest uid="carol-uid"/></marti>'
+    deliver(controller, make_event(body_to("bob-uid", _join_bob_carol_marti), event_type=RTC), kaszub_in_biali)
+    assert [key for key, _ in published(controller, "dms")] == ["bob-uid"]
+
+
+def test_signal_to_other_group_by_to_dropped(controller, kaszub_in_biali, carol, sender_eud):
+    deliver(controller, make_event(body_to("carol-uid"), event_type=RTC), kaszub_in_biali)
+    assert published(controller, "dms") == []
+
+
+def test_signal_to_self_by_to_dropped(controller, kaszub_in_biali, sender_eud):
+    deliver(controller, make_event(body_to(SENDER_UID), event_type=RTC), kaszub_in_biali)
+    assert published(controller, "dms") == []
